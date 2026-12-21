@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#059669">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ghar Hisab v4.2.1 · Voice Audited</title>
+<title>Ghar Hisab v4.3.1 · Strict Safe Audited</title>
 <style>
 :root{
   --bg:#f1f5f9;--surface:#ffffff;--surface2:#f8fafc;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;
@@ -208,6 +208,7 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
   position:fixed;inset:0;z-index:300;background:var(--bg);display:flex;flex-direction:column;
   align-items:center;justify-content:center;padding:24px;
 }
+.pin-mask{-webkit-text-security:disc;text-security:disc;}
 .pin-box{max-width:320px;width:100%;background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:22px;text-align:center;box-shadow:var(--shadow);}
 .empty-box{text-align:center;padding:28px 16px;color:var(--muted);}
 .svg-box{width:100%;overflow-x:auto;text-align:center;}
@@ -274,14 +275,14 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
     <div style="font-size:2.4em">🔒</div>
     <h2 style="margin:6px 0 4px">Ghar Hisab Lock</h2>
     <div style="font-size:.84em;color:var(--muted);margin-bottom:14px">4-Digit PIN daalein</div>
-    <input id="pinInput" type="password" inputmode="numeric" maxlength="4" class="inp" style="text-align:center;font-size:1.5em;letter-spacing:10px;font-weight:800" placeholder="••••" onkeydown="if(event.key==='Enter')unlockPin()">
+    <input id="pinInput" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" class="inp pin-mask" style="text-align:center;font-size:1.5em;letter-spacing:10px;font-weight:800" placeholder="••••" onkeydown="if(event.key==='Enter')unlockPin()">
     <button class="btn btn-primary btn-block" style="margin-top:12px" onclick="unlockPin()">🔓 Unlock</button>
   </div>
 </div>
 
 <header class="app-hdr">
   <div class="hdr-left">
-    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.2.1 Cloud</span></div>
+    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.3.1 Safe</span></div>
     <div class="hdr-sub" id="hdrSub" onclick="openTab('settings')" style="cursor:pointer">☁️ Connecting...</div>
   </div>
   <div class="hdr-actions">
@@ -322,6 +323,7 @@ const STORAGE_KEY = 'ghar_hisab_zero_v1';
 const BAK_KEY = 'ghar_hisab_zero_v1_bak';
 const IDB_NAME = 'ghar_hisab_idb_zero_v1';
 const IDB_STORE = 'kyc_docs';
+const SNAP_STORE = 'snapshots';
 
 const DEFAULT_FEATURES = {
   bigText:false,
@@ -353,7 +355,7 @@ function currentYM(){
 
 function emptyState(){
   return {
-    version:'4.2',
+    version:'4.3',
     settings:{
       ownerName:'Ghar Hisab',
       upiId:'',
@@ -374,7 +376,9 @@ function emptyState(){
     reminded:{},    // `${roomId}_${ym}` -> YYYY-MM-DD
     kycReminded:{}, // `${roomId}` -> YYYY-MM-DD
     kycMeta:{},     // `${roomId}` -> [{id, type, name, mime, size, date}]
-    expenses:[]     // preserved for v4.0 cloud compatibility
+    expenses:[],    // preserved for v4.0 cloud compatibility
+    deletedIds:{},  // tombstones so Smart Merge never resurrects deleted items
+    updatedAt:Date.now()
   };
 }
 
@@ -425,6 +429,8 @@ function normalizeLegacyData(parsed){
   if(!merged.settings.pin && ps.pinCode && String(ps.pinCode).length === 4) merged.settings.pin = String(ps.pinCode);
   if(!Array.isArray(merged.expenses)) merged.expenses = [];
   if(!merged.settings.voiceClips || typeof merged.settings.voiceClips !== 'object') merged.settings.voiceClips = {};
+  if(!merged.deletedIds || typeof merged.deletedIds !== 'object') merged.deletedIds = {};
+  if(!merged.updatedAt) merged.updatedAt = Date.now();
   merged.settings.features = Object.assign({...DEFAULT_FEATURES}, ps.features || {});
 
   if(!Array.isArray(merged.rooms)) merged.rooms = [];
@@ -633,7 +639,8 @@ function normalizeLegacyData(parsed){
       allocMonth:p.allocMonth != null ? Math.max(0, Number(p.allocMonth)||0) : ((p.allocation && p.allocation.month != null) ? Math.max(0, Number(p.allocation.month)||0) : amt),
       mode:String(pickFirst(p, ['mode','method','payMode','via'], 'Cash')),
       date:/^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : todayISO(),
-      note:String(pickFirst(p, ['note','remark','remarks'], ''))
+      note:String(pickFirst(p, ['note','remark','remarks'], '')),
+      archivedTenant:p.archivedTenant ? String(p.archivedTenant) : ''
     });
   };
 
@@ -706,11 +713,37 @@ function normalizeLegacyData(parsed){
 
 window._ghLoadFailed = false;
 
-function safeCountRooms(rawStr){
+function safeInspectRaw(rawStr){
   try{
-    const o = JSON.parse(rawStr||'{}');
-    return Array.isArray(o.rooms) ? o.rooms.length : 0;
-  }catch(e){ return 0; }
+    const o = JSON.parse(rawStr || '{}');
+    const rooms = Array.isArray(o.rooms) ? o.rooms.length : 0;
+    const paysArr = Array.isArray(o.payments) ? o.payments : [];
+    const pays = paysArr.length;
+    const paidSum = paysArr.reduce((s,p)=>s+(Number(p && (p.amount!=null?p.amount:p.amt))||0), 0);
+    return {ok:true, rooms, pays, paidSum};
+  }catch(e){ return {ok:false, rooms:0, pays:0, paidSum:0}; }
+}
+function safeCountRooms(rawStr){ return safeInspectRaw(rawStr).rooms; }
+
+function markDeletedId(id){
+  if(!id) return;
+  if(!DB.deletedIds || typeof DB.deletedIds !== 'object') DB.deletedIds = {};
+  DB.deletedIds[String(id)] = Date.now();
+  // Cap tombstones at 400 newest entries to keep storage light
+  const ks = Object.keys(DB.deletedIds);
+  if(ks.length > 400){
+    ks.sort((a,b)=>num(DB.deletedIds[a]) - num(DB.deletedIds[b]));
+    ks.slice(0, ks.length - 400).forEach(k=>delete DB.deletedIds[k]);
+  }
+}
+
+function validateDBStrict(obj){
+  if(!obj || typeof obj !== 'object') return 'DB object invalid';
+  if(!Array.isArray(obj.rooms)) return 'rooms array missing';
+  if(!Array.isArray(obj.payments)) return 'payments array missing';
+  if(!obj.bills || typeof obj.bills !== 'object') return 'bills object missing';
+  if(!obj.settings || typeof obj.settings !== 'object') return 'settings missing';
+  return null;
 }
 
 function loadDB(){
@@ -720,12 +753,9 @@ function loadDB(){
   if(raw){
     try{
       const parsed = JSON.parse(raw);
-      const norm = normalizeLegacyData(parsed);
-      // If main storage somehow got wiped to 0 rooms while BAK_KEY still has data, keep warning flag available
-      return norm;
+      return normalizeLegacyData(parsed);
     }catch(e){
       console.error('loadDB primary error:', e);
-      // Try auto-backup before giving up
       if(bak){
         try{
           const normBak = normalizeLegacyData(JSON.parse(bak));
@@ -734,50 +764,82 @@ function loadDB(){
         }catch(e2){}
       }
       window._ghLoadFailed = true;
-      setTimeout(()=>toast('⚠️ Data load error — overwrite roka gaya hai! Backup tab dekhein.'), 400);
+      setTimeout(()=>toast('⚠️ Data load error — overwrite roka gaya! Backup → Time Machine dekhein.'), 500);
       return emptyState();
     }
   }
   return emptyState();
 }
 
-function saveDB(makeBak, allowEmptyOverwrite=false){
+/*
+  STRICT SAVE RULES (v4.3):
+  opts can be boolean (legacy allowEmptyOverwrite) OR object:
+  { allowRoomDrop:false, allowPaymentDrop:false, reason:'Save' }
+*/
+function saveDB(makeBak=false, opts=false){
   if(window._ghLoadFailed){
-    toast('🛡️ Safety Lock: Purana data load nahi hua tha, isliye zero save roka gaya!');
+    toast('🛡️ Safety Lock: Purana data load nahi hua tha, overwrite roka gaya!');
     return false;
   }
+  const o = (typeof opts === 'object' && opts !== null)
+    ? opts
+    : { allowRoomDrop: !!opts, allowPaymentDrop: !!opts, reason: '' };
+
+  const schemaErr = validateDBStrict(DB);
+  if(schemaErr){
+    toast('🛡️ Strict Guard: Invalid data save roka gaya (' + schemaErr + ')');
+    return false;
+  }
+
   const prev = localStorage.getItem(STORAGE_KEY);
-  const prevCnt = safeCountRooms(prev);
-  const currCnt = Array.isArray(DB.rooms) ? DB.rooms.length : 0;
-  // Anti-Zero Guard: never accidentally overwrite existing rooms with 0 rooms
-  if(!allowEmptyOverwrite && prevCnt > 0 && currCnt === 0){
-    toast('🛡️ Anti-Zero Guard: 0 rooms overwrite roka gaya! Data safe hai.');
-    return false;
+  const prevStat = safeInspectRaw(prev);
+  const currRooms = DB.rooms.length;
+  const currPays = DB.payments.length;
+  const currPaidSum = DB.payments.reduce((s,p)=>s+num(p.amount), 0);
+
+  // STRICT RULE 1: Anti-Room-Drop Guard (blocks zeroing or bulk drop > 1 room unless authorized)
+  if(!o.allowRoomDrop && prevStat.rooms > 0){
+    if(currRooms === 0 || (prevStat.rooms - currRooms) > 1){
+      toast(`🛡️ Strict Room Guard: ${prevStat.rooms} se ${currRooms} rooms save roka gaya! Data safe hai.`);
+      return false;
+    }
   }
+
+  // STRICT RULE 2: Anti-Payment-Drop Guard (NEVER silently lose Vasuli / payments!)
+  if(!o.allowPaymentDrop && prevStat.pays > 0){
+    if(currPays < prevStat.pays || (prevStat.paidSum > 0 && currPaidSum < prevStat.paidSum - 1)){
+      toast(`🛡️ Strict Payment Guard: Vasuli (${prevStat.pays} → ${currPays} entries) kam hone se roki gayi!`);
+      return false;
+    }
+  }
+
+  DB.updatedAt = Date.now();
   const payload = JSON.stringify(DB);
+
   try{
-    if(makeBak && prev && prevCnt > 0){
+    if(makeBak && prev && (prevStat.rooms > 0 || prevStat.pays > 0)){
       localStorage.setItem(BAK_KEY, prev);
+      if(typeof saveTimeMachineSnapshot === 'function'){
+        saveTimeMachineSnapshot(prev, o.reason || 'Auto Backup');
+      }
     }
     localStorage.setItem(STORAGE_KEY, payload);
-    if(typeof markCloudDirty === 'function') markCloudDirty(allowEmptyOverwrite);
+    if(typeof markCloudDirty === 'function'){
+      markCloudDirty({allowRoomDrop: !!o.allowRoomDrop, allowPaymentDrop: !!o.allowPaymentDrop});
+    }
     return true;
   }catch(e){
-    // Never delete good backup blindly; only retry without updating BAK_KEY first
+    // Storage tight: write primary without touching BAK_KEY
     try{
       localStorage.setItem(STORAGE_KEY, payload);
-      toast('⚠️ Storage tight hai — JSON Backup download kar lein');
+      if(typeof markCloudDirty === 'function'){
+        markCloudDirty({allowRoomDrop: !!o.allowRoomDrop, allowPaymentDrop: !!o.allowPaymentDrop});
+      }
+      toast('⚠️ Phone browser storage tight hai — JSON Backup download kar lein');
       return true;
     }catch(e2){
-      try{
-        localStorage.removeItem(BAK_KEY);
-        localStorage.setItem(STORAGE_KEY, payload);
-        toast('⚠️ Storage full hone wala hai — JSON Backup download kar lein');
-        return true;
-      }catch(e3){
-        toast('❌ Browser storage full! Purana data clean ya JSON Backup lein.');
-        return false;
-      }
+      toast('❌ Browser storage full! Purana cache clean karein ya JSON Backup lein.');
+      return false;
     }
   }
 }
@@ -908,14 +970,110 @@ function cleanMoney(v){
 /* ================== INDEXEDDB (KYC FILES) ================== */
 function openIDB(){
   return new Promise((res,rej)=>{
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(IDB_NAME, 2);
     req.onupgradeneeded = e => {
       const db = e.target.result;
       if(!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE, {keyPath:'id'});
+      if(!db.objectStoreNames.contains(SNAP_STORE)) db.createObjectStore(SNAP_STORE, {keyPath:'id'});
     };
     req.onsuccess = ()=>res(req.result);
     req.onerror = ()=>rej(req.error);
   });
+}
+
+async function saveTimeMachineSnapshot(rawJson, reason='Auto Backup'){
+  try{
+    if(!rawJson) return;
+    const st = safeInspectRaw(rawJson);
+    if(!st.ok || (st.rooms === 0 && st.pays === 0)) return;
+    const db = await openIDB();
+    const id = 'snap_' + Date.now();
+    await new Promise((res,rej)=>{
+      const tx = db.transaction(SNAP_STORE, 'readwrite');
+      tx.objectStore(SNAP_STORE).put({
+        id, ts: Date.now(), reason: String(reason||'Auto Backup').slice(0,40),
+        rooms: st.rooms, pays: st.pays, paidSum: st.paidSum, data: rawJson
+      });
+      tx.oncomplete = ()=>{ db.close(); res(); };
+      tx.onerror = ()=>{ db.close(); res(); };
+    });
+    // Trim to newest 7 snapshots
+    const all = await listTimeMachineSnapshots();
+    if(all.length > 7){
+      const toDel = all.slice(7);
+      const db2 = await openIDB();
+      await new Promise((res)=>{
+        const tx = db2.transaction(SNAP_STORE, 'readwrite');
+        const store = tx.objectStore(SNAP_STORE);
+        toDel.forEach(s => store.delete(s.id));
+        tx.oncomplete = ()=>{ db2.close(); res(); };
+        tx.onerror = ()=>{ db2.close(); res(); };
+      });
+    }
+  }catch(e){}
+}
+
+async function listTimeMachineSnapshots(){
+  try{
+    const db = await openIDB();
+    return await new Promise((res)=>{
+      const tx = db.transaction(SNAP_STORE, 'readonly');
+      const r = tx.objectStore(SNAP_STORE).getAll();
+      r.onsuccess = ()=>{
+        db.close();
+        const arr = (r.result || []).sort((a,b)=>num(b.ts) - num(a.ts));
+        res(arr);
+      };
+      r.onerror = ()=>{ db.close(); res([]); };
+    });
+  }catch(e){ return []; }
+}
+
+async function openTimeMachineModal(){
+  const snaps = await listTimeMachineSnapshots();
+  const fmtTime = ts => {
+    try{ return new Date(ts).toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'}); }
+    catch(e){ return ''; }
+  };
+  const body = `
+    <div style="font-size:.8em;color:var(--muted);margin-bottom:10px">
+      Har bade change aur Cloud Sync se pehle app pichle <b>7 automatic snapshots</b> safe rakhta hai. Kisi bhi purane point par 1 click mein wapas ja sakte hain:
+    </div>
+    ${snaps.length ? snaps.map(s=>`
+      <div class="card" style="padding:10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <div>
+          <div style="font-weight:800;font-size:.86em">🕰️ ${esc(fmtTime(s.ts))} · <span class="c-primary">${esc(s.reason)}</span></div>
+          <div style="font-size:.78em;color:var(--muted);margin-top:2px">
+            🚪 <b>${s.rooms}</b> Rooms · 💳 <b>${s.pays}</b> Payments · 💰 <b class="c-ok">${fmt(s.paidSum)}</b>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ok btn-xs" onclick="restoreTimeMachineSnapshot('${s.id}')">↩️ Restore</button>
+      </div>
+    `).join('') : '<div class="empty-box">Abhi koi Time Machine snapshot nahi bana hai. Agle save se apne aap banna shuru ho jayenge.</div>'}
+  `;
+  showModal('🕰️ Time Machine (Last 7 Auto-Backups)', body, `<button type="button" class="btn btn-soft" onclick="closeModal()">Band Karein</button>`);
+}
+
+async function restoreTimeMachineSnapshot(snapId){
+  const snaps = await listTimeMachineSnapshots();
+  const target = snaps.find(s=>s.id===snapId);
+  if(!target || !target.data){ toast('Snapshot nahi mila'); return; }
+  if(!confirm(`🕰️ Kya is snapshot par wapas jayein?
+
+Rooms: ${target.rooms} | Payments: ${target.pays} | Vasuli: ${fmt(target.paidSum)}
+(${target.reason})`)) return;
+  const curRaw = localStorage.getItem(STORAGE_KEY);
+  if(curRaw) await saveTimeMachineSnapshot(curRaw, 'Before TimeMachine Restore');
+  window._ghLoadFailed = false;
+  localStorage.setItem(STORAGE_KEY, target.data);
+  DB = loadDB();
+  if(typeof CLOUD !== 'undefined'){ CLOUD.conflict = false; _conflictShown = false; }
+  saveDB(false, {allowRoomDrop:true, allowPaymentDrop:true, reason:'TimeMachine Restore'});
+  if(typeof CLOUD !== 'undefined' && CLOUD.status === 'ready') pushCloudNow(true);
+  closeModal();
+  applyAppearance();
+  render();
+  toast('✅ Time Machine se data wapas aa gaya & Cloud sync chalu!');
 }
 async function idbPutLocal(obj){
   const db = await openIDB();
@@ -958,15 +1116,32 @@ async function idbDelLocal(id){
 async function idbClearLocal(){
   const db = await openIDB();
   return new Promise((res,rej)=>{
-    const tx = db.transaction(IDB_STORE,'readwrite');
-    tx.objectStore(IDB_STORE).clear();
+    const stores = [IDB_STORE];
+    if(db.objectStoreNames.contains(SNAP_STORE)) stores.push(SNAP_STORE);
+    const tx = db.transaction(stores,'readwrite');
+    stores.forEach(s => tx.objectStore(s).clear());
     tx.oncomplete = ()=>{db.close(); res();};
     tx.onerror = ()=>{db.close(); rej(tx.error);};
   });
 }
 async function idbPut(obj){
-  await idbPutLocal(obj);
-  if(typeof queueDocUpload === 'function') queueDocUpload(obj.id);
+  let localSaved = false;
+  try{
+    await idbPutLocal(obj);
+    localSaved = true;
+  }catch(e){
+    console.warn('idbPutLocal storage tight, trying direct cloud upload:', e);
+  }
+  if(localSaved){
+    if(typeof queueDocUpload === 'function') queueDocUpload(obj.id);
+    return;
+  }
+  // Low local storage fallback -> upload directly to Firebase Cloud so ID upload STILL succeeds!
+  if(typeof CLOUD !== 'undefined' && CLOUD.status === 'ready' && window.GHCloud){
+    await withTimeout(window.GHCloud.putDoc(obj), 30000);
+    return;
+  }
+  throw new Error('Phone storage full & Cloud offline');
 }
 async function idbGet(id){
   try{
@@ -985,7 +1160,7 @@ async function idbGet(id){
   return null;
 }
 async function idbDel(id){
-  await idbDelLocal(id);
+  try{ await idbDelLocal(id); }catch(e){}
   if(typeof queueDocDelete === 'function') queueDocDelete(id);
 }
 async function idbClear(){
@@ -1696,7 +1871,10 @@ function renderBackupTab(){
           <button class="btn btn-primary" onclick="downloadJSONBackup()">⬇️ JSON Download</button>
           <button type="button" class="btn btn-accent" onclick="pickFile('jsonRestoreInp')">⬆️ JSON Restore</button><input id="jsonRestoreInp" type="file" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0" onchange="restoreJSONBackup(this)">
         </div>
-        ${localStorage.getItem(BAK_KEY) ? `<button type="button" class="btn btn-soft btn-block" style="margin-top:8px" onclick="undoLastAutoBackup()">↩️ Last Change Undo Karein (Auto-Backup)</button>` : ''}
+        <div class="row2" style="margin-top:8px">
+          <button type="button" class="btn btn-warn btn-sm" onclick="openTimeMachineModal()">🕰️ Time Machine (7)</button>
+          ${localStorage.getItem(BAK_KEY) ? `<button type="button" class="btn btn-soft btn-sm" onclick="undoLastAutoBackup()">↩️ Last Undo</button>` : `<button type="button" class="btn btn-soft btn-sm" onclick="openTimeMachineModal()">🛡️ Snapshots</button>`}
+        </div>
       </div>
       <div class="card">
         <div style="font-weight:800;margin-bottom:6px">📊 Excel / CSV Import & Export</div>
@@ -1780,7 +1958,9 @@ function renderSettingsTab(){
       </div>
       <div class="row2">
         <div class="fld"><label>Default Late Fine ₹</label><input id="setFine" type="number" class="inp" value="${num(s.defaultFine)}" placeholder="0"></div>
-        <div class="fld"><label>4-Digit PIN</label><input id="setPin" type="password" maxlength="4" inputmode="numeric" class="inp" value="${esc(s.pin||'')}" placeholder="Optional"></div>
+        <div class="fld"><label>App 4-Digit PIN</label>
+          <button type="button" class="btn btn-soft btn-block" style="padding:9px 10px" onclick="openPinSetupModal()">${s.pin && s.pin.length===4 ? '🔒 PIN Badlein' : '🔓 PIN Set Karein'}</button>
+        </div>
       </div>
       <div class="fld"><label>Buildings (comma se alag karein)</label><input id="setBldgs" class="inp" value="${esc((s.buildings||[]).join(', '))}"></div>
       <button class="btn btn-primary btn-block" onclick="saveOwnerSettings()">💾 Settings Save Karein</button>
@@ -1816,7 +1996,7 @@ function renderSettingsTab(){
     <div class="card">
       <div style="font-weight:800;margin-bottom:6px">🩺 Live Diagnostics</div>
       <div style="font-size:.82em;color:var(--muted);line-height:1.7">
-        • Version: <b>v4.2.1 · Voice Reminder + Cloud (Full Bug Audit Fixed)</b><br>
+        • Version: <b>v4.3.1 · Strict Anti-Loss + Smart Merge (Full Audit Fixed)</b><br>
         • Cloud Status: <b>${typeof getCloudStatusLabel === 'function' ? esc(getCloudStatusLabel()) : 'Offline'}</b><br>
         • Storage Key: <code>${STORAGE_KEY}</code> (${(lsBytes/1024).toFixed(1)} KB)<br>
         • Rooms: <b>${DB.rooms.length}</b> · Payments: <b>${DB.payments.length}</b> · Archive: <b>${DB.archive.length}</b><br>
@@ -1834,20 +2014,58 @@ function saveOwnerSettings(){
   DB.settings.dueDay = Math.min(28, Math.max(1, num(document.getElementById('setDue').value) || 5));
   const fineEl = document.getElementById('setFine');
   if(fineEl) DB.settings.defaultFine = Math.max(0, num(fineEl.value));
-  const pinVal = document.getElementById('setPin').value.replace(/\D/g,'').slice(0,4);
-  DB.settings.pin = pinVal;
-  if(pinVal.length !== 4) DB.settings.features.pinLock = false;
   DB.settings.buildings = document.getElementById('setBldgs').value.split(',').map(x=>x.trim()).filter(Boolean);
   if(!DB.settings.buildings.length) DB.settings.buildings = ['Building 1'];
-  saveDB();
-  applyAppearance();
-  toast('✅ Settings save ho gayi!');
+  if(UI.building !== 'ALL'){
+    const validBldgs = new Set([...DB.settings.buildings, ...DB.rooms.map(r=>r.building).filter(Boolean)]);
+    if(!validBldgs.has(UI.building)) UI.building = 'ALL';
+  }
+  if(saveDB(true, {reason:'Settings Save'})){
+    applyAppearance();
+    beep('save');
+    toast('✅ Settings safe save ho gayi!');
+    render();
+  }
+}
+
+function openPinSetupModal(){
+  const hasPin = !!(DB.settings.pin && DB.settings.pin.length === 4);
+  showModal('🔒 4-Digit App PIN Set Karein', `
+    <div style="font-size:.82em;color:var(--muted);margin-bottom:10px">
+      App kholne par 4-digit PIN lock lagane ke liye naya PIN dalein (Chrome password popup nahi aayega).
+    </div>
+    <div class="fld">
+      <label>Naya 4-Digit PIN</label>
+      <input id="newPinInp" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" class="inp pin-mask" style="text-align:center;font-size:1.3em;letter-spacing:8px;font-weight:800" placeholder="••••">
+    </div>
+    ${hasPin ? `<button type="button" class="btn btn-danger btn-xs btn-block" onclick="clearAppPin()">🔓 PIN Hatayein (Lock Band Karein)</button>` : ''}
+  `, `
+    <button type="button" class="btn btn-soft" onclick="closeModal()">Cancel</button>
+    <button type="button" class="btn btn-primary" onclick="saveAppPinModal()">💾 PIN Save Karein</button>
+  `);
+}
+function saveAppPinModal(){
+  const val = (document.getElementById('newPinInp').value || '').replace(/\D/g,'').slice(0,4);
+  if(val.length !== 4){ toast('⚠️ Poore 4 digits dalein'); return; }
+  DB.settings.pin = val;
+  DB.settings.features.pinLock = true;
+  saveDB(true, {reason:'PIN Set'});
+  closeModal();
   render();
+  toast('🔒 4-Digit PIN save & ON ho gaya!');
+}
+function clearAppPin(){
+  DB.settings.pin = '';
+  DB.settings.features.pinLock = false;
+  saveDB(true, {reason:'PIN Clear'});
+  closeModal();
+  render();
+  toast('🔓 App PIN hata diya gaya');
 }
 function setTheme(t){ DB.settings.theme = t; saveDB(); applyAppearance(); render(); }
 function toggleFeature(k){
   if(k==='pinLock' && !F('pinLock') && (!DB.settings.pin || DB.settings.pin.length !== 4)){
-    toast('⚠️ Pehle upar 4-Digit PIN likh kar Save karein!');
+    openPinSetupModal();
     return;
   }
   DB.settings.features[k] = !F(k);
@@ -1858,6 +2076,7 @@ function toggleFeature(k){
 /* ================== MODAL HELPER ================== */
 function showModal(title, bodyHtml, footerHtml=''){
   closeScannerStream();
+  if(typeof closeKycCamera === 'function') closeKycCamera();
   if(typeof stopVoiceRec === 'function') stopVoiceRec(true);
   if(typeof stopVoicePlayback === 'function') stopVoicePlayback();
   document.body.classList.add('has-modal');
@@ -1875,6 +2094,7 @@ function showModal(title, bodyHtml, footerHtml=''){
 }
 function closeModal(){
   closeScannerStream();
+  if(typeof closeKycCamera === 'function') closeKycCamera();
   if(typeof stopVoiceRec === 'function') stopVoiceRec(true);
   if(typeof stopVoicePlayback === 'function') stopVoicePlayback();
   document.body.classList.remove('has-modal');
@@ -1951,16 +2171,26 @@ function openRoomModal(roomId=null, focusSection=null, prefill=null){
         <b style="font-size:.88em">🪪 ID Proof / KYC Documents (${kycDocs.length})</b>
         ${r ? '' : '<span style="font-size:.73em;color:var(--muted)">Pehle Room Save karein ya niche attach karein</span>'}
       </div>
-      <div class="row2" style="margin-bottom:8px">
+      <div class="fld" style="margin-bottom:7px">
         <select id="kycType" class="inp">
-          <option value="Aadhaar Front">Aadhaar Front</option>
-          <option value="Aadhaar Back">Aadhaar Back</option>
+          <option value="Aadhaar Front">ID Front (Aadhaar / Voter / DL)</option>
+          <option value="Aadhaar Back">ID Back</option>
           <option value="Rent Agreement">Rent Agreement</option>
           <option value="Tenant Photo">Tenant Photo</option>
           <option value="Other ID">Other ID</option>
         </select>
-        <button type="button" class="btn btn-accent btn-sm" onclick="pickFile('kycFileInp')">📎 Photo / PDF Chunein</button>
-        <input id="kycFileInp" type="file" accept="image/*,application/pdf,.pdf" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0" onchange="handleKycUpload('${r?r.id:'NEW'}', this)">
+      </div>
+      <div class="row2" style="margin-bottom:8px">
+        <button type="button" class="btn btn-primary btn-sm" onclick="toggleKycCamera('${r?r.id:'NEW'}')">📷 Live Camera Photo</button>
+        <button type="button" class="btn btn-accent btn-sm" onclick="pickFile('kycFileInp')">📁 Gallery / PDF</button>
+        <input id="kycFileInp" type="file" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0" onchange="handleKycUpload('${r?r.id:'NEW'}', this)">
+      </div>
+      <div id="kycCamBox" style="display:none;margin-bottom:9px;background:#000;border-radius:11px;overflow:hidden;position:relative">
+        <video id="kycCamVid" autoplay playsinline muted style="width:100%;max-height:230px;object-fit:cover;display:block"></video>
+        <div style="display:flex;gap:7px;padding:7px;background:#0f172a">
+          <button type="button" class="btn btn-ok btn-sm" style="flex:1" onclick="captureKycCameraPhoto('${r?r.id:'NEW'}')">📸 Click & Save (Ultra-Light)</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="closeKycCamera()">✕</button>
+        </div>
       </div>
       <div id="kycListBox" class="kyc-grid">
         ${renderKycGridHtml(r?r.id:null)}
@@ -2002,6 +2232,80 @@ async function loadKycThumbs(roomId){
     if(rec && rec.dataUrl && box && !String(doc.mime||'').includes('pdf')){
       box.outerHTML = `<img id="kthumb_${doc.id}" src="${rec.dataUrl}" class="kyc-thumb" onclick="viewKycDoc('${doc.id}')">`;
     }
+  }
+}
+
+let _kycCamStream = null;
+async function toggleKycCamera(roomId){
+  const box = document.getElementById('kycCamBox');
+  const vid = document.getElementById('kycCamVid');
+  if(!box || !vid) return;
+  if(box.style.display !== 'none'){ closeKycCamera(); return; }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    toast('⚠️ Live camera HTTPS par chalta hai — 📁 Gallery / PDF use karein');
+    return;
+  }
+  closeScannerStream();
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}}});
+    _kycCamStream = stream;
+    vid.srcObject = stream;
+    await vid.play();
+    box.style.display = 'block';
+  }catch(e){
+    closeKycCamera();
+    toast('⚠️ Camera permission Allow karein ya 📁 Gallery / PDF chunein');
+  }
+}
+function closeKycCamera(){
+  if(_kycCamStream){
+    try{ _kycCamStream.getTracks().forEach(t=>t.stop()); }catch(e){}
+    _kycCamStream = null;
+  }
+  const box = document.getElementById('kycCamBox');
+  if(box) box.style.display = 'none';
+}
+async function captureKycCameraPhoto(roomId){
+  const vid = document.getElementById('kycCamVid');
+  if(!vid || !vid.videoWidth){ toast('Camera abhi ready nahi hai'); return; }
+  const typeEl = document.getElementById('kycType');
+  const type = (typeEl && typeEl.value) || 'ID Proof';
+  try{
+    let w = vid.videoWidth, h = vid.videoHeight;
+    const maxSide = 900;
+    if(w > maxSide || h > maxSide){
+      const r = Math.min(maxSide / w, maxSide / h);
+      w = Math.round(w * r); h = Math.round(h * r);
+    }
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(vid, 0, 0, w, h);
+    const dataUrl = c.toDataURL('image/jpeg', 0.68);
+    const finalSize = Math.round(dataUrl.length * 0.75);
+    closeKycCamera();
+    const id = uid('kyc');
+    const fname = type.replace(/\s+/g,'_') + '_' + todayISO() + '.jpg';
+    const meta = {id, type, name:fname, mime:'image/jpeg', size:finalSize, date:todayISO()};
+    await idbPut({id, dataUrl, mime:'image/jpeg', name:fname});
+    if(roomId === 'NEW'){
+      window._pendingNewKyc = window._pendingNewKyc || [];
+      window._pendingNewKyc.push(meta);
+      const box = document.getElementById('kycListBox');
+      if(box) box.innerHTML = renderKycGridHtml(null);
+      loadKycThumbs(null);
+    } else {
+      DB.kycMeta[roomId] = DB.kycMeta[roomId] || [];
+      DB.kycMeta[roomId].push(meta);
+      saveDB(true, {reason:'KYC Camera Add'});
+      const box = document.getElementById('kycListBox');
+      if(box) box.innerHTML = renderKycGridHtml(roomId);
+      loadKycThumbs(roomId);
+      render();
+    }
+    beep('save');
+    toast(`✅ ID Photo save ho gayi (${Math.max(1, Math.round(finalSize/1024))} KB)!`);
+  }catch(err){
+    toast('❌ ID Photo save error: ' + (err && err.message ? err.message : 'Retry'));
   }
 }
 
@@ -2054,7 +2358,7 @@ async function handleKycUpload(roomId, inp){
     const isImg = /^image\//i.test(file.type) || /\.(jpg|jpeg|png|webp|heic)$/i.test(file.name||'');
     if(isImg){
       try{
-        let comp = await compressKycImage(file, 1024, 0.76);
+        let comp = await compressKycImage(file, 900, 0.68);
         if(comp.dataUrl.length > 860000) comp = await compressKycImage(file, 800, 0.60);
         if(comp.dataUrl.length > 860000) comp = await compressKycImage(file, 600, 0.50);
         dataUrl = comp.dataUrl; mime = comp.mime; finalSize = comp.size;
@@ -2139,8 +2443,9 @@ async function deleteKycDoc(roomId, docId){
     document.getElementById('kycListBox').innerHTML = renderKycGridHtml(null);
     loadKycThumbs(null);
   } else {
+    markDeletedId(docId);
     DB.kycMeta[roomId] = getRoomKyc(roomId).filter(x=>x.id!==docId);
-    saveDB();
+    saveDB(true, {reason:'KYC Delete'});
     document.getElementById('kycListBox').innerHTML = renderKycGridHtml(roomId);
     loadKycThumbs(roomId);
     render();
@@ -2200,6 +2505,8 @@ function saveRoomModal(roomId){
   r.floor = floor;
   r.members = members;
   r.moveIn = moveIn;
+  r.updatedAt = Date.now();
+  if(!r.vacant) delete r.vacatedAt;
   if(!Object.keys(DB.bills).some(k=>k.startsWith(r.id+'_') && k < billKey(r.id, UI.month))) r.prevMeter = prevMeter;
   r.elecRate = rate;
 
@@ -2232,7 +2539,8 @@ function deleteRoom(roomId){
   r.deletedAt = todayISO();
   DB.trash.push(r);
   DB.rooms.splice(idx, 1);
-  saveDB(true, true);
+  markDeletedId(r.id);
+  saveDB(true, {allowRoomDrop:true, reason:`Room ${r.roomNo} Trash`});
   render();
   toast('🗑️ Room Trash mein bhej diya gaya');
 }
@@ -2241,8 +2549,9 @@ function restoreTrash(roomId){
   if(idx < 0) return;
   const r = DB.trash.splice(idx,1)[0];
   delete r.deletedAt;
+  if(DB.deletedIds) delete DB.deletedIds[r.id];
   DB.rooms.push(r);
-  saveDB(true); render(); toast('↩️ Room wapas aa gaya!');
+  saveDB(true, {reason:`Room ${r.roomNo} Restore`}); render(); toast('↩️ Room wapas aa gaya!');
 }
 function permDeleteTrash(roomId){
   if(!confirm('Hamesha ke liye delete karein?')) return;
@@ -2419,8 +2728,8 @@ function applyExactPaidFix(roomId){
 
   // Restore openingDue from existing payments of this month, then remove them
   const oldPays = getRoomMonthPayments(r.id, UI.month);
-  oldPays.forEach(p=>{ r.openingDue = num(r.openingDue) + num(p.allocOpening); });
-  DB.payments = DB.payments.filter(p=>!(p.roomId===r.id && p.month===UI.month));
+  oldPays.forEach(p=>{ r.openingDue = num(r.openingDue) + num(p.allocOpening); markDeletedId(p.id); });
+  DB.payments = DB.payments.filter(p=>!(p.roomId===r.id && p.month===UI.month && !p.archivedTenant));
 
   if(amt > 0){
     const bNow = getBillRecord(r, UI.month);
@@ -2433,7 +2742,7 @@ function applyExactPaidFix(roomId){
       mode:'Cash', date:todayISO(), note:'Paid Exact Fix'
     });
   }
-  saveDB(true);
+  saveDB(true, {allowPaymentDrop:true, reason:`Paid Exact Fix ${r.roomNo}`});
   beep();
   closeModal();
   render();
@@ -2445,9 +2754,9 @@ function resetRoomMonthPaid(roomId){
   if(!r) return;
   if(!confirm(`Kya ${r.roomNo} (${r.name}) ka ${monthName(UI.month)} Paid wapas ₹0 karna hai?`)) return;
   const oldPays = getRoomMonthPayments(r.id, UI.month);
-  oldPays.forEach(p=>{ r.openingDue = num(r.openingDue) + num(p.allocOpening); });
-  DB.payments = DB.payments.filter(p=>!(p.roomId===r.id && p.month===UI.month));
-  saveDB(true);
+  oldPays.forEach(p=>{ r.openingDue = num(r.openingDue) + num(p.allocOpening); markDeletedId(p.id); });
+  DB.payments = DB.payments.filter(p=>!(p.roomId===r.id && p.month===UI.month && !p.archivedTenant));
+  saveDB(true, {allowPaymentDrop:true, reason:`Paid Reset ${r.roomNo}`});
   closeModal();
   render();
   toast('🔄 Paid wapas ₹0 ho gaya!');
@@ -2494,7 +2803,7 @@ function saveEditPayment(payId){
   p.mode = document.getElementById('epMode').value;
   p.date = document.getElementById('epDate').value;
   p.note = document.getElementById('epNote').value.trim();
-  saveDB(true);
+  saveDB(true, {allowPaymentDrop:true, reason:'Payment Edit'});
   beep('save');
   closeModal();
   render();
@@ -2510,8 +2819,9 @@ function deletePaymentEntry(payId, reopenRoomId=null){
   if(r && num(p.allocOpening) > 0){
     r.openingDue = num(r.openingDue) + num(p.allocOpening);
   }
+  markDeletedId(p.id);
   DB.payments.splice(idx, 1);
-  saveDB(true);
+  saveDB(true, {allowPaymentDrop:true, reason:'Payment Delete'});
   render();
   if(reopenRoomId) openPayModal(reopenRoomId);
   toast('🗑️ Payment delete ho gaya!');
@@ -2947,6 +3257,7 @@ function confirmMoveOut(roomId){
   delete DB.kycReminded[r.id];
 
   r.name = ''; r.phone = ''; r.vacant = true; r.deposit = 0; r.openingDue = 0; r.members = 1;
+  r.vacatedAt = Date.now(); r.updatedAt = Date.now();
   r.prevMeter = s.curr;
   delete DB.kycMeta[r.id];
   saveDB(true);
@@ -3505,7 +3816,7 @@ function importCsvData(mode){
     savedCnt++;
   });
 
-  saveDB(true);
+  saveDB(true, {allowRoomDrop: mode==='replace', allowPaymentDrop: mode==='replace', reason: 'CSV ' + mode});
   beep();
   closeModal();
   render();
@@ -3800,32 +4111,44 @@ function restoreJSONBackup(inp){
       const bdocs = Array.isArray(parsed.__docs) ? parsed.__docs : [];
       delete parsed.__docs;
       if(!confirm(`Is backup mein ${parsed.rooms.length} rooms${bdocs.length?' aur '+bdocs.length+' KYC docs':''} hain. Kya abhi ka data replace karke Restore karein?`)) return;
-      localStorage.setItem(BAK_KEY, localStorage.getItem(STORAGE_KEY)||'');
+      const curRaw = localStorage.getItem(STORAGE_KEY) || '';
+      if(curRaw){
+        try{ localStorage.setItem(BAK_KEY, curRaw); }catch(eb){}
+        await saveTimeMachineSnapshot(curRaw, 'Before JSON Restore');
+      }
+      window._ghLoadFailed = false;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
       DB = loadDB();
       for(const d of bdocs){
         if(d && d.id && d.dataUrl){ try{ await idbPut(d); }catch(ed){} }
       }
-      saveDB(false, true);
+      if(typeof CLOUD !== 'undefined'){ CLOUD.conflict = false; _conflictShown = false; }
+      saveDB(false, {allowRoomDrop:true, allowPaymentDrop:true, reason:'JSON Restore'});
+      if(typeof CLOUD !== 'undefined' && CLOUD.status === 'ready') pushCloudNow(true);
       applyAppearance();
       render();
-      toast('✅ Backup restore & cloud sync queue ho gaya!');
+      toast('✅ Backup restore & cloud sync chalu ho gaya!');
     }catch(err){ toast('⚠️ File padhne me error aaya'); }
   };
   r.readAsText(f);
   inp.value = '';
 }
 
-function undoLastAutoBackup(){
+async function undoLastAutoBackup(){
   const bak = localStorage.getItem(BAK_KEY);
   if(!bak){ toast('Koi auto-backup nahi mila'); return; }
   if(!confirm('Kya pichla change Undo karke purana data wapas lana hai?')) return;
+  const curRaw = localStorage.getItem(STORAGE_KEY);
+  if(curRaw) await saveTimeMachineSnapshot(curRaw, 'Before Undo');
+  window._ghLoadFailed = false;
   localStorage.setItem(STORAGE_KEY, bak);
   DB = loadDB();
-  saveDB(false, true);
+  if(typeof CLOUD !== 'undefined'){ CLOUD.conflict = false; _conflictShown = false; }
+  saveDB(false, {allowRoomDrop:true, allowPaymentDrop:true, reason:'Auto-Backup Undo'});
+  if(typeof CLOUD !== 'undefined' && CLOUD.status === 'ready') pushCloudNow(true);
   applyAppearance();
   render();
-  toast('↩️ Purana data wapas aa gaya!');
+  toast('↩️ Purana data wapas aa gaya & cloud sync chalu!');
 }
 
 function exportOwnerCSV(){
@@ -3854,7 +4177,9 @@ async function resetAllDataZero(){
   localStorage.removeItem(CONFLICT_BAK);
   try{ await idbClear(); }catch(e){}
   DB = emptyState();
-  saveDB(false, true);
+  if(typeof CLOUD !== 'undefined'){ CLOUD.conflict = false; _conflictShown = false; }
+  if(typeof SYNC !== 'undefined'){ SYNC.dirty = true; SYNC.allowRoomDrop = true; SYNC.allowPaymentDrop = true; }
+  saveDB(false, {allowRoomDrop:true, allowPaymentDrop:true, reason:'Full Zero Reset'});
   if(typeof CLOUD !== 'undefined' && CLOUD.status === 'ready'){
     await pushCloudNow(true);
   }
@@ -4383,20 +4708,25 @@ function unlockPin(){
   }
 }
 
-/* ================== FIREBASE CLOUD SYNC ENGINE (v4.1) ================== */
+/* ================== FIREBASE CLOUD SYNC ENGINE (v4.3 STRICT SAFE) ================== */
 const SYNC_KEY = 'ghar_hisab_sync_v1';
 const DOCQ_KEY = 'ghar_hisab_docq_v1';
 const CONFLICT_BAK = 'ghar_hisab_conflict_bak';
 const CFG_KEY = 'ghar_hisab_fbcfg';
 const SEEN_KEY = 'ghar_hisab_seen';
 
-const SYNC = { baseRev:0, dirty:false, ver:0, known:false, allowZeroPush:false };
+const SYNC = {
+  baseRev:0, dirty:false, ver:0, known:false,
+  allowRoomDrop:false, allowPaymentDrop:false,
+  lastCloudRooms:0, lastCloudPays:0, lastCloudPaidSum:0
+};
 const CLOUD = {
   status:'boot', mode:'cloud', user:null, pushing:false,
   timer:null, retry:null, failTimer:null, lastOk:0, err:'',
-  conflict:false, unsub:null, started:false, synced:false
+  conflict:false, unsub:null, started:false, synced:false,
+  pendingRemote:null
 };
-let _conflictAsked = false;
+let _conflictShown = false;
 let DOCQ = { up:[], del:[] };
 
 function hasAnyLocalData(){
@@ -4408,13 +4738,36 @@ function hasSeenLogin(){
 function loadSyncMeta(){
   try{
     const m = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null');
-    if(m){ SYNC.baseRev = num(m.baseRev); SYNC.dirty = !!m.dirty; SYNC.known = true; return; }
+    if(m){
+      SYNC.baseRev = num(m.baseRev);
+      SYNC.dirty = !!m.dirty;
+      SYNC.lastCloudRooms = num(m.lastCloudRooms);
+      SYNC.lastCloudPays = num(m.lastCloudPays);
+      SYNC.lastCloudPaidSum = num(m.lastCloudPaidSum);
+      SYNC.known = true;
+      return;
+    }
   }catch(e){}
   SYNC.baseRev = 0; SYNC.dirty = hasAnyLocalData(); SYNC.known = false;
 }
 function saveSyncMeta(){
   SYNC.known = true;
-  try{ localStorage.setItem(SYNC_KEY, JSON.stringify({baseRev:SYNC.baseRev, dirty:SYNC.dirty})); }catch(e){}
+  try{
+    localStorage.setItem(SYNC_KEY, JSON.stringify({
+      baseRev: SYNC.baseRev,
+      dirty: SYNC.dirty,
+      lastCloudRooms: SYNC.lastCloudRooms,
+      lastCloudPays: SYNC.lastCloudPays,
+      lastCloudPaidSum: SYNC.lastCloudPaidSum
+    }));
+  }catch(e){}
+}
+function recordCloudStatsFromDB(obj){
+  if(!obj) return;
+  SYNC.lastCloudRooms = Array.isArray(obj.rooms) ? obj.rooms.length : 0;
+  const pa = Array.isArray(obj.payments) ? obj.payments : [];
+  SYNC.lastCloudPays = pa.length;
+  SYNC.lastCloudPaidSum = pa.reduce((s,p)=>s+num(p.amount), 0);
 }
 function loadDocQ(){
   try{
@@ -4501,11 +4854,11 @@ function getCloudStatusIcon(){
 }
 function getCloudStatusLabel(){
   if(CLOUD.status === 'ready'){
-    if(CLOUD.conflict) return 'Conflict (Action Needed)';
+    if(CLOUD.conflict) return 'Conflict (Smart Merge Ready)';
     if(CLOUD.err) return 'Error: ' + CLOUD.err;
     if(CLOUD.pushing) return 'Syncing...';
     if(SYNC.dirty) return 'Sync Pending';
-    return 'Synced ✓ (' + cloudUserName() + ')';
+    return 'Strict Synced ✓ (' + cloudUserName() + ')';
   }
   if(CLOUD.status === 'offline') return 'Offline Mode (Local Only)';
   if(CLOUD.status === 'failed') return 'Cloud Load Failed';
@@ -4517,39 +4870,142 @@ function updateCloudHeader(){
   if(!sub) return;
   const ic = getCloudStatusIcon();
   const txt = CLOUD.status === 'ready'
-    ? (CLOUD.conflict ? 'Cloud Conflict · Tap' : (CLOUD.pushing || SYNC.dirty ? 'Online Syncing…' : `Online Synced (${cloudUserName()})`))
-    : (CLOUD.status === 'offline' ? 'Offline Mode · Tap to Login' : 'Cloud Login · Offline Safe');
+    ? (CLOUD.conflict ? 'Cloud Conflict · Tap to Merge' : (CLOUD.pushing || SYNC.dirty ? 'Online Syncing…' : `Strict Synced (${cloudUserName()})`))
+    : (CLOUD.status === 'offline' ? 'Offline Mode · Tap to Login' : 'Cloud Login · Strict Safe');
   sub.textContent = `${ic} ${txt} · ${DB.rooms.length} Rooms`;
+}
+
+/* ================== SMART NON-DESTRUCTIVE MERGE ENGINE ================== */
+function smartMergeStates(localRaw, remoteRaw){
+  const L = normalizeLegacyData(localRaw);
+  const R = normalizeLegacyData(remoteRaw);
+  const del = Object.assign({}, R.deletedIds || {}, L.deletedIds || {});
+
+  // 1. Merge Rooms (Union by id, respect tombstones, newer edit & intentional move-outs!)
+  const roomMap = {};
+  R.rooms.forEach(r => { if(!del[r.id]) roomMap[r.id] = Object.assign({}, r); });
+  L.rooms.forEach(r => {
+    if(del[r.id]) return;
+    if(!roomMap[r.id]){
+      roomMap[r.id] = Object.assign({}, r);
+    } else {
+      const rem = roomMap[r.id];
+      const lTime = num(r.updatedAt || L.updatedAt);
+      const rTime = num(rem.updatedAt || R.updatedAt);
+      const newer = lTime >= rTime ? r : rem;
+      const older = lTime >= rTime ? rem : r;
+      const mergedR = Object.assign({}, older, newer);
+      // Only keep vacant if intentionally vacated recently; otherwise preserve non-empty tenant fields
+      const intentionalVacate = newer.vacant === true && num(newer.vacatedAt) >= num(older.updatedAt || 0);
+      if(!intentionalVacate){
+        if(!mergedR.name && older.name){ mergedR.name = older.name; mergedR.vacant = false; }
+        if(!mergedR.phone && older.phone) mergedR.phone = older.phone;
+      }
+      if(!mergedR.barcode && older.barcode) mergedR.barcode = older.barcode;
+      mergedR.prevMeter = Math.max(num(rem.prevMeter), num(r.prevMeter));
+      roomMap[r.id] = mergedR;
+    }
+  });
+
+  // 2. Merge Payments (Union by id, NEVER lose Vasuli from either side unless explicitly tombstoned!)
+  const payMap = {};
+  R.payments.forEach(p => { if(!del[p.id]) payMap[p.id] = Object.assign({}, p); });
+  L.payments.forEach(p => { if(!del[p.id]) payMap[p.id] = Object.assign({}, p); });
+
+  // 3. Merge Bills (Union by roomId_ym, keeping higher currMeter)
+  const bills = Object.assign({}, R.bills);
+  Object.keys(L.bills).forEach(k => {
+    if(!bills[k]) bills[k] = Object.assign({}, L.bills[k]);
+    else {
+      const rb = bills[k], lb = L.bills[k];
+      bills[k] = Object.assign({}, rb, lb, {
+        prevMeter: Math.max(num(rb.prevMeter), num(lb.prevMeter)),
+        currMeter: Math.max(num(rb.currMeter), num(lb.currMeter))
+      });
+    }
+  });
+
+  // 4. Merge KYC Meta (Union per room, filtering BOTH sides against deleted tombstones)
+  const kycMeta = {};
+  const allKycRids = new Set([...Object.keys(R.kycMeta || {}), ...Object.keys(L.kycMeta || {})]);
+  allKycRids.forEach(rid => {
+    const out = [], seen = new Set();
+    [...(R.kycMeta[rid] || []), ...(L.kycMeta[rid] || [])].forEach(doc => {
+      if(doc && doc.id && !seen.has(doc.id) && !del[doc.id]){
+        seen.add(doc.id);
+        out.push(doc);
+      }
+    });
+    if(out.length) kycMeta[rid] = out;
+  });
+
+  // 5. Merge Archive & Trash (Union by id)
+  const mergeById = (a, b) => {
+    const m = {};
+    (a||[]).forEach(x => { if(x && x.id) m[x.id] = x; });
+    (b||[]).forEach(x => { if(x && x.id) m[x.id] = x; });
+    return Object.values(m);
+  };
+
+  // 6. Merge Settings & Buildings (Union of buildings!)
+  const bldgs = [...new Set([...(R.settings.buildings||[]), ...(L.settings.buildings||[])])].filter(Boolean);
+  const voiceClips = Object.assign({}, R.settings.voiceClips || {}, L.settings.voiceClips || {});
+  const features = Object.assign({}, R.settings.features || {}, L.settings.features || {});
+  const settings = Object.assign({}, R.settings, L.settings, {
+    buildings: bldgs.length ? bldgs : ['Building 1'],
+    voiceClips,
+    features
+  });
+
+  return {
+    version: '4.3',
+    settings,
+    rooms: Object.values(roomMap),
+    bills,
+    payments: Object.values(payMap),
+    archive: mergeById(R.archive, L.archive),
+    trash: mergeById(R.trash, L.trash),
+    reminded: Object.assign({}, R.reminded, L.reminded),
+    kycReminded: Object.assign({}, R.kycReminded, L.kycReminded),
+    kycMeta,
+    expenses: mergeById(R.expenses, L.expenses),
+    deletedIds: del,
+    updatedAt: Date.now()
+  };
 }
 
 function renderCloudCardHtml(){
   const ready = CLOUD.status === 'ready';
   const badgeCls = ready ? (CLOUD.conflict || CLOUD.err ? 'b-danger' : (SYNC.dirty || CLOUD.pushing ? 'b-warn' : 'b-ok')) : 'b-muted';
-  const badgeTxt = ready ? (CLOUD.conflict ? 'Conflict' : (CLOUD.err ? 'Error' : (SYNC.dirty || CLOUD.pushing ? 'Sync Baki' : 'Synced ✓'))) : (CLOUD.status === 'offline' ? 'Offline' : 'Login Nahi');
+  const badgeTxt = ready ? (CLOUD.conflict ? 'Conflict' : (CLOUD.err ? 'Error' : (SYNC.dirty || CLOUD.pushing ? 'Sync Baki' : 'Strict Synced ✓'))) : (CLOUD.status === 'offline' ? 'Offline' : 'Login Nahi');
   const hasConfBak = !!localStorage.getItem(CONFLICT_BAK);
 
   return `
   <div class="card" style="border-color:${ready && !CLOUD.conflict && !CLOUD.err ? 'var(--ok)' : 'var(--warn)'}">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
-      <b>☁️ Firebase Cloud Online Sync</b>
+      <b>🛡️ Firebase Strict Cloud Sync</b>
       <span class="badge ${badgeCls}">${badgeTxt}</span>
     </div>
     ${ready ? `
       <div style="font-size:.82em;color:var(--muted);margin-bottom:10px">
         Login: <b style="color:var(--text)">${esc(cloudUserName())}</b>
         ${CLOUD.lastOk ? ` · Last sync: <b>${esc(timeStr(CLOUD.lastOk))}</b>` : ''}
+        <div style="font-size:.88em;color:var(--ok);margin-top:2px">🔒 Strict Anti-Zero + Anti-Payment-Loss + Smart Merge ON</div>
         ${CLOUD.err ? `<div class="c-danger" style="margin-top:4px;font-weight:700">⚠️ ${esc(CLOUD.err)}</div>` : ''}
-        ${CLOUD.conflict ? `<div class="c-danger" style="margin-top:4px;font-weight:700">⚠️ Doosre phone aur is phone ka data alag hai — neeche se chunein.</div>` : ''}
+        ${CLOUD.conflict ? `<div class="c-danger" style="margin-top:4px;font-weight:700">⚠️ Doosre phone se alag data mila — Smart Merge se dono safe rakhein!</div>` : ''}
       </div>
       <div class="row2">
-        <button type="button" class="btn btn-primary btn-sm" onclick="manualCloudSync()">🔄 Abhi Sync</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="manualCloudSync()">${CLOUD.conflict ? '🤝 Smart Merge' : '🔄 Abhi Sync'}</button>
         <button type="button" class="btn btn-soft btn-sm" onclick="doCloudLogout()">🚪 Logout</button>
       </div>
       <div class="row2" style="margin-top:7px">
-        <button type="button" class="btn btn-soft btn-xs" onclick="confirmCloudPull()">⬇️ Cloud Ka Data Lein</button>
+        <button type="button" class="btn btn-soft btn-xs" onclick="confirmCloudPull()">⬇️ Cloud Ka Lein</button>
         <button type="button" class="btn btn-soft btn-xs" onclick="confirmCloudForcePush()">⬆️ Is Phone Ka Bhejein</button>
       </div>
-      <button type="button" class="btn btn-soft btn-block btn-xs" style="margin-top:7px" onclick="openChangePasswordModal()">🔑 Password Badlein</button>
+      <div class="row2" style="margin-top:7px">
+        <button type="button" class="btn btn-warn btn-xs" onclick="openTimeMachineModal()">🕰️ Time Machine</button>
+        <button type="button" class="btn btn-soft btn-xs" onclick="openChangePasswordModal()">🔑 Password</button>
+      </div>
     ` : `
       <div style="font-size:.82em;color:var(--muted);margin-bottom:9px">Abhi cloud se login nahi hai. Online auto-save aur 2-phone sync ke liye login karein.</div>
       <button type="button" class="btn btn-primary btn-block btn-sm" onclick="showLoginScreen()">🔐 Cloud Login Karein</button>
@@ -4558,15 +5014,16 @@ function renderCloudCardHtml(){
   </div>`;
 }
 
-function markCloudDirty(allowZero=false){
+function markCloudDirty(opts={}){
   SYNC.dirty = true;
   SYNC.ver++;
-  if(allowZero) SYNC.allowZeroPush = true;
+  if(opts && opts.allowRoomDrop) SYNC.allowRoomDrop = true;
+  if(opts && opts.allowPaymentDrop) SYNC.allowPaymentDrop = true;
   saveSyncMeta();
-  scheduleCloudPush();
+  scheduleCloudPush(800);
 }
 
-function scheduleCloudPush(delay=2200){
+function scheduleCloudPush(delay=800){
   if(CLOUD.status !== 'ready' || !CLOUD.synced || CLOUD.conflict){ updateCloudHeader(); return; }
   clearTimeout(CLOUD.timer);
   CLOUD.timer = setTimeout(()=>pushCloudNow(false), delay);
@@ -4579,12 +5036,28 @@ function pushCloudNow(force=false){
   if(CLOUD.conflict && !force) return Promise.resolve(false);
   if(!SYNC.dirty && !force) return Promise.resolve(true);
 
-  // Anti-Zero Cloud Guard: never accidentally overwrite existing cloud rooms with 0 rooms
-  if(!force && !SYNC.allowZeroPush && SYNC.baseRev > 0 && (!DB.rooms || DB.rooms.length === 0)){
-    CLOUD.err = 'Anti-Zero Guard: 0 rooms cloud par bhejna roka gaya';
-    updateCloudHeader();
-    toast('🛡️ Anti-Zero Cloud Guard: 0 rooms overwrite roka gaya!');
-    return Promise.resolve(false);
+  const currRooms = DB.rooms.length;
+  const currPays = DB.payments.length;
+  const currPaidSum = DB.payments.reduce((s,p)=>s+num(p.amount), 0);
+
+  // STRICT CLOUD GUARD 1: Never overwrite existing cloud rooms with 0 or bulk drop unless explicitly allowed
+  if(!force && !SYNC.allowRoomDrop && SYNC.baseRev > 0 && SYNC.lastCloudRooms > 0){
+    if(currRooms === 0 || (SYNC.lastCloudRooms - currRooms) > 1){
+      CLOUD.err = `Strict Guard: Cloud ke ${SYNC.lastCloudRooms} rooms par ${currRooms} rooms push roka gaya`;
+      updateCloudHeader();
+      toast('🛡️ Strict Cloud Guard: Rooms kam hone ka push roka gaya!');
+      return Promise.resolve(false);
+    }
+  }
+
+  // STRICT CLOUD GUARD 2: Never silently overwrite existing cloud payments/vasuli with fewer payments!
+  if(!force && !SYNC.allowPaymentDrop && SYNC.baseRev > 0 && SYNC.lastCloudPays > 0){
+    if(currPays < SYNC.lastCloudPays || (SYNC.lastCloudPaidSum > 0 && currPaidSum < SYNC.lastCloudPaidSum - 1)){
+      CLOUD.err = `Strict Guard: Cloud ki vasuli (${SYNC.lastCloudPays} pays) par ${currPays} pays push roka gaya`;
+      updateCloudHeader();
+      toast('🛡️ Strict Cloud Guard: Vasuli kam hone ka push roka gaya!');
+      return Promise.resolve(false);
+    }
   }
 
   clearTimeout(CLOUD.timer);
@@ -4599,16 +5072,21 @@ function pushCloudNow(force=false){
       CLOUD.conflict = true;
       updateCloudHeader();
       if(UI.tab === 'settings' || UI.tab === 'backup') render();
-      promptCloudConflict();
+      fetchAndShowConflictModal();
       return false;
     }
     SYNC.baseRev = r.rev;
-    if(SYNC.ver === ver){ SYNC.dirty = false; SYNC.allowZeroPush = false; }
+    recordCloudStatsFromDB(DB);
+    if(SYNC.ver === ver){
+      SYNC.dirty = false;
+      SYNC.allowRoomDrop = false;
+      SYNC.allowPaymentDrop = false;
+    }
     saveSyncMeta();
     CLOUD.lastOk = Date.now(); CLOUD.err = ''; CLOUD.conflict = false;
     updateCloudHeader();
     if(UI.tab === 'settings' || UI.tab === 'backup') render();
-    if(SYNC.dirty) scheduleCloudPush(800);
+    if(SYNC.dirty) scheduleCloudPush(600);
     return true;
   }).catch(e=>{
     CLOUD.pushing = false;
@@ -4626,31 +5104,67 @@ function scheduleCloudRetry(){
     if(CLOUD.status !== 'ready') return;
     if(!CLOUD.synced) initialCloudSync();
     else if(SYNC.dirty && !CLOUD.conflict) scheduleCloudPush(100);
-  }, 20000);
+  }, 15000);
 }
 
-function adoptRemoteState(rev, jsonStr){
+function adoptRemoteState(rev, jsonStr, reason='Before Cloud Sync'){
+  // ALWAYS snapshot current local data before replacing!
+  const prevRaw = localStorage.getItem(STORAGE_KEY);
+  if(prevRaw && hasAnyLocalData()){
+    try{ localStorage.setItem(CONFLICT_BAK, prevRaw); }catch(e){}
+    saveTimeMachineSnapshot(prevRaw, reason);
+  }
   window._ghLoadFailed = false;
   const parsed = JSON.parse(jsonStr);
   DB = normalizeLegacyData(parsed);
   try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(DB)); }catch(e){}
-  SYNC.baseRev = rev; SYNC.dirty = false; SYNC.allowZeroPush = false; SYNC.ver++;
+  SYNC.baseRev = rev;
+  SYNC.dirty = false;
+  SYNC.allowRoomDrop = false;
+  SYNC.allowPaymentDrop = false;
+  SYNC.ver++;
+  recordCloudStatsFromDB(DB);
   saveSyncMeta();
   CLOUD.lastOk = Date.now(); CLOUD.err = ''; CLOUD.conflict = false;
+  CLOUD.pendingRemote = null;
   applyAppearance();
   render();
 }
 
-function pullCloudAdopt(saveConflictBak=true){
+function pullCloudAdopt(saveConflictBak=true, forceReplace=false){
   if(CLOUD.status !== 'ready' || !window.GHCloud){ toast('Pehle cloud login karein'); return Promise.resolve(false); }
   return withTimeout(window.GHCloud.pull(), 25000).then(r=>{
     if(!r || !r.json){ toast('Cloud par abhi koi data nahi hai'); return false; }
-    if(saveConflictBak && hasAnyLocalData()){
-      try{ localStorage.setItem(CONFLICT_BAK, JSON.stringify(DB)); }catch(e){}
+    const remObj = normalizeLegacyData(JSON.parse(r.json));
+    const remDel = remObj.deletedIds || {};
+    const remPayIds = new Set(remObj.payments.map(p=>p.id));
+    const remRoomIds = new Set(remObj.rooms.map(rm=>rm.id));
+    const hasUniqueLocalPay = DB.payments.some(p => !remPayIds.has(p.id) && !remDel[p.id]);
+    const hasUniqueLocalRoom = DB.rooms.some(rm => !remRoomIds.has(rm.id) && !remDel[rm.id]);
+    const localPaidSum = DB.payments.reduce((s,p)=>s+num(p.amount), 0);
+    const remPaidSum = remObj.payments.reduce((s,p)=>s+num(p.amount), 0);
+
+    // STRICT PROTECTION: If NOT forced and local has ANY payment/room missing on cloud (or higher Vasuli), auto-SMART-MERGE instead of losing data!
+    if(!forceReplace && (hasUniqueLocalPay || hasUniqueLocalRoom || (localPaidSum > remPaidSum + 1 && Object.keys(remDel).length === 0))){
+      const prevRaw = localStorage.getItem(STORAGE_KEY);
+      if(prevRaw){
+        try{ localStorage.setItem(CONFLICT_BAK, prevRaw); }catch(e){}
+        saveTimeMachineSnapshot(prevRaw, 'Before Auto Smart-Merge');
+      }
+      DB = smartMergeStates(DB, remObj);
+      try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(DB)); }catch(e){}
+      SYNC.baseRev = r.rev;
+      SYNC.dirty = true; SYNC.ver++;
+      saveSyncMeta();
+      CLOUD.conflict = false; _conflictShown = false;
+      applyAppearance(); render();
+      toast('🤝 Strict Merge: Local vasuli aur Cloud data dono safe merge ho gaye!');
+      return pushCloudNow(false);
     }
-    adoptRemoteState(r.rev, r.json);
-    _conflictAsked = false;
-    toast('☁️ Cloud ka data aa gaya!');
+
+    adoptRemoteState(r.rev, r.json, 'Before Cloud Pull');
+    _conflictShown = false;
+    toast('☁️ Cloud ka data safe aa gaya!');
     return true;
   }).catch(e=>{
     CLOUD.err = cloudErrText(e);
@@ -4660,15 +5174,89 @@ function pullCloudAdopt(saveConflictBak=true){
   });
 }
 
-function promptCloudConflict(){
-  if(_conflictAsked) return;
-  _conflictAsked = true;
-  if(confirm('⚠️ Cloud par kisi doosre phone ka naya data hai!\n\nOK = Cloud ka data lein (is phone ke data ka conflict backup save rahega)\nCancel = Abhi yahi rakhein (baad me Settings → Cloud Account se chunein)')){
-    _conflictAsked = false;
-    pullCloudAdopt(true);
-  } else {
-    _conflictAsked = false;
+async function fetchAndShowConflictModal(){
+  if(_conflictShown) return;
+  _conflictShown = true;
+  try{
+    const r = await withTimeout(window.GHCloud.pull(), 20000);
+    if(!r || !r.json){ _conflictShown = false; return; }
+    CLOUD.pendingRemote = {rev: r.rev, json: r.json, parsed: normalizeLegacyData(JSON.parse(r.json))};
+  }catch(e){
+    _conflictShown = false;
+    return;
   }
+  const rem = CLOUD.pendingRemote.parsed;
+  const locPaid = DB.payments.reduce((s,p)=>s+num(p.amount), 0);
+  const remPaid = rem.payments.reduce((s,p)=>s+num(p.amount), 0);
+
+  const body = `
+    <div style="font-size:.83em;color:var(--muted);margin-bottom:10px">
+      Is phone aur Cloud par alag-alag badlav mile hain. Data loss se bachne ke liye <b>🤝 Smart Merge</b> chunein:
+    </div>
+    <div class="row2" style="margin-bottom:11px">
+      <div class="card" style="padding:9px;margin:0;background:var(--surface2)">
+        <div style="font-weight:800;font-size:.82em">📱 Is Phone Par</div>
+        <div style="font-size:.8em;margin-top:4px">
+          Rooms: <b>${DB.rooms.length}</b><br>
+          Payments: <b>${DB.payments.length}</b><br>
+          Vasuli: <b class="c-ok">${fmt(locPaid)}</b>
+        </div>
+      </div>
+      <div class="card" style="padding:9px;margin:0;background:var(--surface2)">
+        <div style="font-weight:800;font-size:.82em">☁️ Cloud Par</div>
+        <div style="font-size:.8em;margin-top:4px">
+          Rooms: <b>${rem.rooms.length}</b><br>
+          Payments: <b>${rem.payments.length}</b><br>
+          Vasuli: <b class="c-primary">${fmt(remPaid)}</b>
+        </div>
+      </div>
+    </div>
+    <button type="button" class="btn btn-ok btn-block" style="margin-bottom:8px" onclick="resolveConflictSmartMerge()">🤝 Smart Merge (Recommended — Dono Ka Data Rakhein)</button>
+    <div class="row2">
+      <button type="button" class="btn btn-soft btn-sm" onclick="resolveConflictUseCloud()">⬇️ Sirf Cloud Lein</button>
+      <button type="button" class="btn btn-warn btn-sm" onclick="resolveConflictUseLocal()">⬆️ Is Phone Ka Bhejein</button>
+    </div>
+  `;
+  showModal('🛡️ Cloud Conflict — Strict Data Protection', body, `<button type="button" class="btn btn-soft" onclick="_conflictShown=false;closeModal()">Baad Mein</button>`);
+}
+
+function resolveConflictSmartMerge(){
+  if(!CLOUD.pendingRemote){ closeModal(); _conflictShown = false; return; }
+  const prevRaw = localStorage.getItem(STORAGE_KEY);
+  if(prevRaw){
+    try{ localStorage.setItem(CONFLICT_BAK, prevRaw); }catch(e){}
+    saveTimeMachineSnapshot(prevRaw, 'Before Conflict SmartMerge');
+  }
+  const rem = CLOUD.pendingRemote;
+  DB = smartMergeStates(DB, rem.parsed);
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(DB)); }catch(e){}
+  SYNC.baseRev = rem.rev;
+  SYNC.dirty = true;
+  SYNC.ver++;
+  saveSyncMeta();
+  CLOUD.conflict = false; CLOUD.pendingRemote = null; _conflictShown = false;
+  closeModal();
+  applyAppearance();
+  render();
+  toast('🤝 Dono ka data safe merge ho gaya — Cloud par sync ho raha hai!');
+  pushCloudNow(false);
+}
+
+function resolveConflictUseCloud(){
+  if(!CLOUD.pendingRemote){ closeModal(); _conflictShown = false; return; }
+  const rem = CLOUD.pendingRemote;
+  _conflictShown = false;
+  closeModal();
+  adoptRemoteState(rem.rev, rem.json, 'Before Force Cloud Pull');
+  toast('⬇️ Cloud ka data load ho gaya (purana local Time Machine me safe hai)');
+}
+
+function resolveConflictUseLocal(){
+  _conflictShown = false;
+  closeModal();
+  CLOUD.conflict = false; CLOUD.pendingRemote = null;
+  SYNC.dirty = true; SYNC.allowRoomDrop = true; SYNC.allowPaymentDrop = true; SYNC.ver++;
+  pushCloudNow(true).then(ok=>toast(ok ? '⬆️ Is phone ka data Cloud par save ho gaya!' : '❌ Error: ' + (CLOUD.err||'Try again')));
 }
 
 function startCloudListener(){
@@ -4680,10 +5268,10 @@ function startCloudListener(){
       CLOUD.conflict = true;
       updateCloudHeader();
       if(UI.tab === 'settings' || UI.tab === 'backup') render();
-      promptCloudConflict();
+      fetchAndShowConflictModal();
       return;
     }
-    pullCloudAdopt(false);
+    pullCloudAdopt(true, false);
   });
 }
 function stopCloudListener(){
@@ -4701,15 +5289,19 @@ function initialCloudSync(){
       if(hasAnyLocalData()){ SYNC.dirty = true; SYNC.ver++; saveSyncMeta(); return pushCloudNow(false); }
       saveSyncMeta(); return true;
     } else if(SYNC.known && SYNC.baseRev === r.rev){
+      recordCloudStatsFromDB(normalizeLegacyData(JSON.parse(r.json)));
+      saveSyncMeta();
       return SYNC.dirty ? pushCloudNow(false) : true;
-    } else if(!hasAnyLocalData() || (SYNC.known && !SYNC.dirty)){
-      adoptRemoteState(r.rev, r.json);
+    } else if(!hasAnyLocalData()){
+      adoptRemoteState(r.rev, r.json, 'Initial Cloud Load');
       if(wasKnown) toast('☁️ Cloud se data sync hua!');
       return true;
+    } else if(SYNC.known && !SYNC.dirty){
+      return pullCloudAdopt(true, false);
     } else {
       CLOUD.conflict = true;
       updateCloudHeader();
-      promptCloudConflict();
+      fetchAndShowConflictModal();
       return false;
     }
   }).then(()=>{
@@ -4725,28 +5317,35 @@ function initialCloudSync(){
 }
 
 function manualCloudSync(){
-  if(CLOUD.conflict){ promptCloudConflict(); return; }
+  if(CLOUD.conflict){ _conflictShown = false; fetchAndShowConflictModal(); return; }
   pushCloudNow(false).then(ok=>{
-    if(ok) toast('☁️✓ Online Sync complete!');
+    if(ok) toast('☁️✓ Strict Online Sync complete!');
     else toast('⚠️ Sync nahi hua: ' + (CLOUD.err || 'Dobara try karein'));
   });
 }
 function confirmCloudPull(){
-  if(!confirm('⬇️ Cloud ka data lein?\nIs phone ke local unsynced badlav hat jayenge (conflict backup save rahega).')) return;
-  pullCloudAdopt(true);
+  if(!confirm('⬇️ Cloud ka data lein?\nIs phone ke current data ka Time Machine backup pehle save ho jayega.')) return;
+  pullCloudAdopt(true, true);
 }
 function confirmCloudForcePush(){
   if(!confirm('⬆️ Is phone ka data Cloud par overwrite karein?')) return;
-  CLOUD.conflict = false; _conflictAsked = false; SYNC.dirty = true; SYNC.allowZeroPush = true; SYNC.ver++;
+  CLOUD.conflict = false; _conflictShown = false;
+  SYNC.dirty = true; SYNC.allowRoomDrop = true; SYNC.allowPaymentDrop = true; SYNC.ver++;
   pushCloudNow(true).then(ok=>toast(ok ? '☁️✓ Is phone ka data Cloud par bhej diya!' : '❌ Error: ' + (CLOUD.err||'Try again')));
 }
 function restoreConflictBackup(){
   const raw = localStorage.getItem(CONFLICT_BAK);
   if(!raw){ toast('Koi conflict backup nahi mila'); return; }
-  if(!confirm('🛡️ Conflict backup se purana data wapas layein?')) return;
+  const st = safeInspectRaw(raw);
+  if(!confirm(`🛡️ Conflict Backup Recover Karein?\nRooms: ${st.rooms} | Payments: ${st.pays} | Vasuli: ${fmt(st.paidSum)}`)) return;
+  const curRaw = localStorage.getItem(STORAGE_KEY);
+  if(curRaw) saveTimeMachineSnapshot(curRaw, 'Before Conflict Restore');
+  window._ghLoadFailed = false;
   localStorage.setItem(STORAGE_KEY, raw);
   DB = loadDB();
-  saveDB(false, true);
+  CLOUD.conflict = false; _conflictShown = false;
+  saveDB(false, {allowRoomDrop:true, allowPaymentDrop:true, reason:'Conflict Backup Restore'});
+  if(CLOUD.status === 'ready') pushCloudNow(true);
   applyAppearance();
   render();
   toast('✅ Conflict backup recover ho gaya!');
@@ -4848,7 +5447,8 @@ function doCloudLogout(){
     DB = emptyState();
     [STORAGE_KEY, BAK_KEY, SYNC_KEY, DOCQ_KEY, CONFLICT_BAK, SEEN_KEY].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });
     SYNC.baseRev = 0; SYNC.dirty = false; SYNC.known = false; SYNC.ver++;
-    DOCQ = {up:[], del:[]}; _conflictAsked = false; CLOUD.conflict = false;
+    SYNC.lastCloudRooms = 0; SYNC.lastCloudPays = 0; SYNC.lastCloudPaidSum = 0;
+    DOCQ = {up:[], del:[]}; _conflictShown = false; CLOUD.conflict = false;
     idbClearLocal().catch(()=>{}).finally(()=>{
       render();
       if(window.GHCloud) window.GHCloud.logout();
@@ -4906,8 +5506,13 @@ function bootCloud(){
 window.addEventListener('online', ()=>{
   if(CLOUD.status === 'ready'){
     if(!CLOUD.synced) initialCloudSync();
-    else if(SYNC.dirty) scheduleCloudPush(500);
+    else if(SYNC.dirty) scheduleCloudPush(300);
     flushDocQ();
+  }
+});
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden && CLOUD.status === 'ready' && SYNC.dirty && !CLOUD.conflict){
+    pushCloudNow(false);
   }
 });
 
