@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#059669">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ghar Hisab v4.3.1 · Strict Safe Audited</title>
+<title>Ghar Hisab v4.4.1 · Building-Wise Audited</title>
 <style>
 :root{
   --bg:#f1f5f9;--surface:#ffffff;--surface2:#f8fafc;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;
@@ -53,6 +53,19 @@ button{cursor:pointer;border:none;background:none;}
   font-weight:700;font-size:.78em;display:inline-flex;align-items:center;gap:3px;
 }
 .hdr-btn.active{background:#fff;color:var(--primary-dark);}
+.bldg-bar{
+  background:var(--surface2);border-bottom:1px solid var(--border);
+  padding:7px 10px;display:flex;align-items:center;gap:6px;overflow-x:auto;
+  scrollbar-width:none;
+}
+.bldg-bar::-webkit-scrollbar{display:none;}
+.bldg-pill{
+  white-space:nowrap;padding:5px 11px;border-radius:99px;font-size:.78em;font-weight:800;
+  background:var(--surface);border:1.5px solid var(--border);color:var(--muted);flex-shrink:0;
+  display:inline-flex;align-items:center;gap:4px;
+}
+.bldg-pill.active{background:var(--primary);color:#fff;border-color:var(--primary);box-shadow:0 2px 6px rgba(0,0,0,.12);}
+.bldg-pill-add{border-style:dashed;color:var(--primary);border-color:var(--primary);}
 .month-bar{
   background:var(--surface);border-bottom:1px solid var(--border);
   padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;
@@ -231,7 +244,7 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
 }
 .login-err.on{display:block;}
 @media print{
-  .app-hdr,.month-bar,.bnav,.no-print,.toast,.login-overlay,.pin-overlay{display:none!important;}
+  .app-hdr,.month-bar,.bldg-bar,.bnav,.no-print,.toast,.login-overlay,.pin-overlay{display:none!important;}
   body{background:#fff!important;padding:0!important;margin:0!important;}
   body.has-modal #appMain{display:none!important;}
   .modal-bg{position:static!important;background:#fff!important;padding:0!important;display:block!important;}
@@ -282,7 +295,7 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
 
 <header class="app-hdr">
   <div class="hdr-left">
-    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.3.1 Safe</span></div>
+    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.4.1 Safe</span></div>
     <div class="hdr-sub" id="hdrSub" onclick="openTab('settings')" style="cursor:pointer">☁️ Connecting...</div>
   </div>
   <div class="hdr-actions">
@@ -297,6 +310,8 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
   <div class="m-label">📅 <span id="monthLabel"></span></div>
   <button class="m-nav" onclick="shiftMonth(1)">▶</button>
 </div>
+
+<div id="buildingBar" class="bldg-bar"></div>
 
 <main id="appMain" class="container"></main>
 
@@ -355,7 +370,7 @@ function currentYM(){
 
 function emptyState(){
   return {
-    version:'4.3',
+    version:'4.4',
     settings:{
       ownerName:'Ghar Hisab',
       upiId:'',
@@ -387,7 +402,7 @@ let UI = {
   tab:'home',
   month: currentYM(),
   search:'',
-  building:'ALL',
+  building:(function(){try{return localStorage.getItem('ghar_hisab_active_bldg')||'ALL';}catch(e){return 'ALL';}})(),
   statusFilter:'ALL',
   billSub:'payments', // payments | graphs | report | reminders
   graphFilter:'ALL',
@@ -1297,8 +1312,114 @@ function calcTrustScore(room){
   return {score, label:'Kharab Record', cls:'b-danger', color:'#dc2626', icon:'🔴', history};
 }
 
-function getKycPhoneStats(){
-  const occupied = DB.rooms.filter(r=>!r.vacant);
+/* ================== BUILDING-WISE ALAG HISAB HELPERS (v4.4) ================== */
+function getAllBuildings(){
+  const raw = [...(DB.settings.buildings||[]), ...DB.rooms.map(r=>r.building).filter(Boolean)]
+    .map(x=>String(x||'').trim()).filter(Boolean);
+  const arr = [...new Set(raw)];
+  return arr.length ? arr : ['Building 1'];
+}
+function ensureValidActiveBuilding(){
+  if(!F('buildingTags')){
+    if(UI.building !== 'ALL'){
+      UI.building = 'ALL';
+      try{ localStorage.setItem('ghar_hisab_active_bldg', 'ALL'); }catch(e){}
+    }
+    return;
+  }
+  if(UI.building === 'ALL') return;
+  const all = getAllBuildings();
+  if(!all.includes(UI.building)){
+    UI.building = 'ALL';
+    try{ localStorage.setItem('ghar_hisab_active_bldg', 'ALL'); }catch(e){}
+  }
+}
+function getScopedRooms(bldgOverride=null){
+  ensureValidActiveBuilding();
+  const target = bldgOverride != null ? bldgOverride : (F('buildingTags') ? UI.building : 'ALL');
+  if(target === 'ALL') return DB.rooms;
+  return DB.rooms.filter(r => String(r.building || '').trim() === target);
+}
+function getScopedRoomIds(bldgOverride=null, includeTrash=false){
+  const target = bldgOverride != null ? bldgOverride : (F('buildingTags') ? UI.building : 'ALL');
+  const ids = new Set(getScopedRooms(target).map(r => r.id));
+  if(includeTrash){
+    (DB.trash||[]).forEach(t=>{
+      if(target === 'ALL' || String(t.building||'').trim() === target) ids.add(t.id);
+    });
+  }
+  return ids;
+}
+function activeBldgTag(){
+  ensureValidActiveBuilding();
+  return UI.building === 'ALL' ? 'Sabhi Buildings' : UI.building;
+}
+function defaultBldgForNew(){
+  ensureValidActiveBuilding();
+  return UI.building !== 'ALL' ? UI.building : (getAllBuildings()[0] || 'Building 1');
+}
+function selectBuilding(idx){
+  const bldgs = ['ALL', ...getAllBuildings()];
+  UI.building = bldgs[idx] || 'ALL';
+  try{ localStorage.setItem('ghar_hisab_active_bldg', UI.building); }catch(e){}
+  render();
+}
+function selectBuildingByName(name){
+  UI.building = name || 'ALL';
+  ensureValidActiveBuilding();
+  try{ localStorage.setItem('ghar_hisab_active_bldg', UI.building); }catch(e){}
+  render();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+function openQuickAddBuildingModal(){
+  showModal('🏢 Nayi Building Jodein', `
+    <div style="font-size:.82em;color:var(--muted);margin-bottom:10px">
+      Har building ka hisab (Vasuli, Baki, Kamre, Bijli, Report, Stickers) bilkul alag rahega. Nayi building ka naam likhein:
+    </div>
+    <div class="fld">
+      <label>Building Ka Naam *</label>
+      <input id="quickBldgName" class="inp" placeholder="Jaise: Building 3 ya Naya Makan" onkeydown="if(event.key==='Enter'){event.preventDefault();saveQuickAddBuilding();}">
+    </div>
+  `, `
+    <button type="button" class="btn btn-soft" onclick="closeModal()">Cancel</button>
+    <button type="button" class="btn btn-primary" onclick="saveQuickAddBuilding()">💾 Building Jodein</button>
+  `);
+  setTimeout(()=>{ const el=document.getElementById('quickBldgName'); if(el) el.focus(); }, 60);
+}
+function saveQuickAddBuilding(){
+  const raw = (document.getElementById('quickBldgName').value || '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+  if(!raw){ toast('⚠️ Building ka naam likhein'); return; }
+  DB.settings.buildings = getAllBuildings();
+  const existing = DB.settings.buildings.find(b=>b.toLowerCase()===raw.toLowerCase());
+  const finalName = existing || raw;
+  if(!existing){
+    DB.settings.buildings.push(finalName);
+    saveDB(true, {reason:'Add Building ' + finalName});
+  }
+  UI.building = finalName;
+  try{ localStorage.setItem('ghar_hisab_active_bldg', UI.building); }catch(e){}
+  closeModal();
+  beep('save');
+  render();
+  toast(existing ? `🏢 "${finalName}" pehle se hai — wahi open kar di!` : `🏢 "${finalName}" add ho gayi — ab iska alag hisab khula hai!`);
+}
+function renderGlobalBuildingBar(){
+  const bar = document.getElementById('buildingBar');
+  if(!bar) return;
+  if(!F('buildingTags')){ bar.style.display = 'none'; return; }
+  ensureValidActiveBuilding();
+  const bldgs = ['ALL', ...getAllBuildings()];
+  bar.style.display = 'flex';
+  bar.innerHTML = bldgs.map((b, i)=>{
+    const cnt = b === 'ALL' ? DB.rooms.length : DB.rooms.filter(r=>(r.building||'')===b).length;
+    const lbl = b === 'ALL' ? `🏢 Sabhi (${cnt})` : `🏠 ${esc(b)} (${cnt})`;
+    return `<button type="button" class="bldg-pill ${UI.building===b?'active':''}" onclick="selectBuilding(${i})">${lbl}</button>`;
+  }).join('') + `<button type="button" class="bldg-pill bldg-pill-add" onclick="openQuickAddBuildingModal()">➕ Building</button>`;
+}
+
+function getKycPhoneStats(roomsArr=null){
+  const base = roomsArr || getScopedRooms();
+  const occupied = base.filter(r=>!r.vacant);
   const missingPhone = occupied.filter(r=>!isValidPhone(r.phone));
   const missingId = occupied.filter(r=>!hasIdProof(r.id));
   const pendingAny = occupied.filter(r=>!isValidPhone(r.phone) || !hasIdProof(r.id));
@@ -1320,6 +1441,7 @@ function applyAppearance(){
   document.getElementById('btnSimple').classList.toggle('active', F('simpleMode'));
   document.getElementById('hdrOwner').textContent = DB.settings.ownerName || 'Ghar Hisab';
   document.getElementById('monthLabel').textContent = monthName(UI.month);
+  if(typeof renderGlobalBuildingBar === 'function') renderGlobalBuildingBar();
   if(typeof updateCloudHeader === 'function') updateCloudHeader();
 }
 function toggleQuick(feat){
@@ -1358,8 +1480,10 @@ function render(){
 }
 
 function renderHome(){
-  const occ = DB.rooms.filter(r=>!r.vacant);
-  const vac = DB.rooms.length - occ.length;
+  const scopedRooms = getScopedRooms();
+  const scopedIds = new Set(scopedRooms.map(r=>r.id));
+  const occ = scopedRooms.filter(r=>!r.vacant);
+  const vac = scopedRooms.length - occ.length;
   let totalBill=0, totalPaid=0, totalDue=0, paidCnt=0, bakiCnt=0;
   let goodCnt=0, okCnt=0, badCnt=0;
 
@@ -1374,9 +1498,9 @@ function renderHome(){
     else if(sc.score >= 45) okCnt++;
     else badCnt++;
   });
-  // Include same-month payments from moved-out tenants in monthly Vasuli total
+  // Include same-month payments from moved-out tenants of THIS building only
   DB.payments.forEach(p=>{
-    if(p.month === UI.month && p.archivedTenant) totalPaid += num(p.amount);
+    if(p.month === UI.month && p.archivedTenant && scopedIds.has(p.roomId)) totalPaid += num(p.amount);
   });
 
   const kp = getKycPhoneStats();
@@ -1419,25 +1543,63 @@ function renderHome(){
       <button type="button" class="btn btn-ok btn-sm" onclick="undoLastAutoBackup()">↩️ ${bakRoomsCnt} Rooms Recover Karein</button>
     </div>`;
   }
-  if(DB.rooms.length === 0){
+  if(scopedRooms.length === 0){
+    const isSpecificBldg = UI.building !== 'ALL';
     emptyHero += `
     <div class="card empty-box">
-      <div style="font-size:2.4em">🏠</div>
-      <div style="font-weight:800;font-size:1.05em;color:var(--text);margin-top:6px">Fresh Zero Start (0 Rooms)</div>
-      <div style="font-size:.84em;margin:4px 0 14px">Apne register ke rooms 1 click mein add karein ya CSV upload karein</div>
+      <div style="font-size:2.4em">${isSpecificBldg ? '🏢' : '🏠'}</div>
+      <div style="font-weight:800;font-size:1.05em;color:var(--text);margin-top:6px">${isSpecificBldg ? esc(UI.building) + ' mein abhi 0 Rooms hain' : 'Fresh Zero Start (0 Rooms)'}</div>
+      <div style="font-size:.84em;margin:4px 0 14px">${isSpecificBldg ? 'Is building ke rooms alag se add karein ya CSV upload karein' : 'Apne register ke rooms 1 click mein add karein ya CSV upload karein'}</div>
       <div class="quick-grid">
         <button class="btn btn-primary" onclick="openRoomModal()">➕ Naya Room</button>
         <button class="btn btn-accent" onclick="openBookEntryModal()">📚 Book Entry</button>
         <button class="btn btn-soft" onclick="openCsvUploadModal()">📥 CSV Upload</button>
-        <button class="btn btn-soft" onclick="openTab('backup')">⬆️ JSON Restore</button>
+        ${isSpecificBldg ? `<button class="btn btn-soft" onclick="selectBuildingByName('ALL')">🏢 Sabhi Buildings</button>` : `<button class="btn btn-soft" onclick="openTab('backup')">⬆️ JSON Restore</button>`}
       </div>
+    </div>`;
+  }
+
+  // Building-Wise Separate Summary Card (visible when "Sabhi" is selected & 2+ buildings exist)
+  const allBldgs = getAllBuildings();
+  let bldgBreakdownCard = '';
+  if(F('buildingTags') && UI.building === 'ALL' && allBldgs.length > 1 && DB.rooms.length > 0){
+    const bRows = allBldgs.map((bName, bi)=>{
+      const bRooms = DB.rooms.filter(r=>(r.building||'')===bName);
+      const bIds = new Set(bRooms.map(r=>r.id));
+      const bOcc = bRooms.filter(r=>!r.vacant);
+      let bPaid = 0, bDue = 0;
+      bOcc.forEach(r=>{ const s = calcRoomSummary(r, UI.month); bPaid += s.paidTotal; bDue += s.totalDue; });
+      DB.payments.forEach(p=>{ if(p.month===UI.month && p.archivedTenant && bIds.has(p.roomId)) bPaid += num(p.amount); });
+      const bPct = (bPaid + bDue) > 0 ? Math.round((bPaid / (bPaid + bDue)) * 100) : 0;
+      return `
+        <div onclick="selectBuilding(${bi+1})" style="cursor:pointer;padding:9px 10px;border:1px solid var(--border);border-radius:11px;margin-bottom:7px;background:var(--surface2)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div>
+              <b>🏠 ${esc(bName)}</b>
+              <span class="badge b-muted" style="margin-left:4px">${bRooms.length} Rooms</span>
+            </div>
+            <span class="badge ${bDue<=0 && bOcc.length>0 ? 'b-ok' : 'b-warn'}">${bPct}% Vasuli ➔</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:.8em;margin-top:5px">
+            <span class="c-ok">💰 Vasuli: <b>${fmt(bPaid)}</b></span>
+            <span class="${bDue>0?'c-danger':'c-ok'}">📌 Baki: <b>${fmt(bDue)}</b></span>
+          </div>
+        </div>`;
+    }).join('');
+    bldgBreakdownCard = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <b>🏢 Building-Wise Alag Hisab</b>
+        <button type="button" class="btn btn-soft btn-xs" onclick="openQuickAddBuildingModal()">➕ Building</button>
+      </div>
+      ${bRows}
     </div>`;
   }
 
   const homeGraphCard = (F('homeGraphs') && occ.length > 0) ? `
   <div class="card adv-only">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-      <b>📊 Building Payment Health</b>
+      <b>📊 ${esc(activeBldgTag())} Payment Health</b>
       <button class="btn btn-soft btn-xs" onclick="openAllGraphs()">Sabhi Ka Graph ➔</button>
     </div>
     <div class="health-bar">
@@ -1453,7 +1615,14 @@ function renderHome(){
     <div class="svg-box" style="margin-top:10px">${buildHomeOverviewSVG(totalPaid, totalDue, paidCnt, bakiCnt)}</div>
   </div>` : '';
 
+  const scopeBanner = UI.building !== 'ALL' ? `
+    <div style="display:flex;justify-content:space-between;align-items:center;background:var(--primary-soft);border:1px solid var(--primary);border-radius:11px;padding:7px 11px;margin-bottom:10px;font-size:.82em">
+      <span>🏢 Alag Hisab: <b>${esc(UI.building)}</b></span>
+      <button type="button" class="btn btn-soft btn-xs" onclick="selectBuildingByName('ALL')">Sabhi Dekhein</button>
+    </div>` : '';
+
   return `
+    ${scopeBanner}
     ${kycBanner}
     <div class="stat-grid">
       <div class="stat-box">
@@ -1468,7 +1637,7 @@ function renderHome(){
       </div>
       <div class="stat-box">
         <div class="stat-lbl">🚪 Kul Kamre</div>
-        <div class="stat-val">${DB.rooms.length}</div>
+        <div class="stat-val">${scopedRooms.length}</div>
         <div style="font-size:.74em;color:var(--muted)">${occ.length} Bhare · ${vac} Khali</div>
       </div>
       <div class="stat-box">
@@ -1479,6 +1648,7 @@ function renderHome(){
     </div>
 
     ${emptyHero}
+    ${bldgBreakdownCard}
 
     <div class="card">
       <div style="font-weight:800;margin-bottom:9px">⚡ Quick Actions</div>
@@ -1518,8 +1688,7 @@ function buildHomeOverviewSVG(paid, due, paidCnt, bakiCnt){
 
 function buildFilteredRoomsHtml(){
   const q = UI.search.trim().toLowerCase();
-  const filtered = DB.rooms.filter(r=>{
-    if(UI.building !== 'ALL' && (r.building||'') !== UI.building) return false;
+  const filtered = getScopedRooms().filter(r=>{
     const s = calcRoomSummary(r, UI.month);
     const sc = calcTrustScore(r);
     if(UI.statusFilter === 'Baki' && s.status !== 'Baki') return false;
@@ -1547,29 +1716,18 @@ function renderRoomsListOnly(){
   if(el) el.innerHTML = buildFilteredRoomsHtml();
 }
 
-function selectBuilding(idx){
-  const bldgs = ['ALL', ...new Set([...(DB.settings.buildings||[]), ...DB.rooms.map(r=>r.building).filter(Boolean)])];
-  UI.building = bldgs[idx] || 'ALL';
-  render();
-}
-
 function renderRooms(){
-  const bldgs = ['ALL', ...new Set([...(DB.settings.buildings||[]), ...DB.rooms.map(r=>r.building).filter(Boolean)])];
-  const kp = getKycPhoneStats();
+  const scopedRooms = getScopedRooms();
+  const kp = getKycPhoneStats(scopedRooms);
 
   return `
     <div style="display:flex;gap:7px;margin-bottom:9px">
-      <input id="roomSearchInp" class="inp" placeholder="🔍 Room No, Naam ya Phone khojein..." value="${esc(UI.search)}" oninput="UI.search=this.value;renderRoomsListOnly()">
+      <input id="roomSearchInp" class="inp" placeholder="🔍 ${esc(activeBldgTag())} me khojein..." value="${esc(UI.search)}" oninput="UI.search=this.value;renderRoomsListOnly()">
       <button class="btn btn-primary" onclick="openRoomModal()" style="white-space:nowrap">➕ Add</button>
     </div>
 
-    ${F('buildingTags') && bldgs.length > 1 ? `
     <div class="chip-row">
-      ${bldgs.map((b,i)=>`<button class="chip ${UI.building===b?'active':''}" onclick="selectBuilding(${i})">${b==='ALL'?'🏢 Sabhi Buildings':esc(b)}</button>`).join('')}
-    </div>`:''}
-
-    <div class="chip-row">
-      <button class="chip ${UI.statusFilter==='ALL'?'active':''}" onclick="UI.statusFilter='ALL';render()">Sabhi (${DB.rooms.length})</button>
+      <button class="chip ${UI.statusFilter==='ALL'?'active':''}" onclick="UI.statusFilter='ALL';render()">Sabhi (${scopedRooms.length})</button>
       <button class="chip ${UI.statusFilter==='Baki'?'active':''}" onclick="UI.statusFilter='Baki';render()">🔴 Baki</button>
       <button class="chip ${UI.statusFilter==='Paid'?'active':''}" onclick="UI.statusFilter='Paid';render()">🟢 Paid</button>
       <button class="chip ${UI.statusFilter==='KYC'?'active':''}" onclick="UI.statusFilter='KYC';render()">⚠️ KYC/Phone Baki (${kp.pendingAny.length})</button>
@@ -1681,14 +1839,15 @@ function renderBillTab(){
 }
 
 function renderPaymentsSub(){
-  const pays = DB.payments.filter(p=>p.month === UI.month)
+  const scopedIds = getScopedRoomIds(null, true);
+  const pays = DB.payments.filter(p=>p.month === UI.month && (UI.building === 'ALL' || scopedIds.has(p.roomId)))
     .slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
   const total = pays.reduce((s,p)=>s+num(p.amount),0);
 
   return `
     <div class="card" style="display:flex;justify-content:space-between;align-items:center">
       <div>
-        <div style="font-size:.8em;color:var(--muted)">${monthName(UI.month)} Kul Vasuli (${pays.length} entries)</div>
+        <div style="font-size:.8em;color:var(--muted)">🏢 ${esc(activeBldgTag())} · ${monthName(UI.month)} Vasuli (${pays.length})</div>
         <div style="font-size:1.35em;font-weight:800" class="c-ok">${fmt(total)}</div>
       </div>
       <button class="btn btn-soft btn-sm" onclick="openTab('rooms')">➕ Payment Lein</button>
@@ -1719,7 +1878,7 @@ function renderPaymentsSub(){
 }
 
 function renderGraphsSub(){
-  const occ = DB.rooms.filter(r=>!r.vacant);
+  const occ = getScopedRooms().filter(r=>!r.vacant);
   if(!occ.length) return `<div class="card empty-box">Graph dekhne ke liye pehle kamre add karein.</div>`;
 
   const scored = occ.map(r=>({r, s:calcRoomSummary(r, UI.month), sc:calcTrustScore(r)}));
@@ -1741,7 +1900,7 @@ function renderGraphsSub(){
 
   return `
     <div class="card">
-      <div style="font-weight:800;margin-bottom:7px">📊 Sabhi Ka Graph & Trust Score (${occ.length} Kirayedar)</div>
+      <div style="font-weight:800;margin-bottom:7px">📊 ${esc(activeBldgTag())} — Graph & Score (${occ.length})</div>
       <div class="health-bar">
         <div style="width:${pG}%;background:#16a34a"></div>
         <div style="width:${pM}%;background:#d97706"></div>
@@ -1779,14 +1938,14 @@ function renderGraphsSub(){
 }
 
 function renderReportSub(){
-  const occ = DB.rooms.filter(r=>!r.vacant)
+  const occ = getScopedRooms().filter(r=>!r.vacant)
     .sort((a,b)=>String(a.roomNo).localeCompare(String(b.roomNo),undefined,{numeric:true}));
   return `
     <div class="card">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
         <div>
-          <div style="font-weight:800">📋 Poora Hisab Report (Owner Unmasked)</div>
-          <div style="font-size:.78em;color:var(--muted)">Malik ke liye poora phone number aur poora hisab</div>
+          <div style="font-weight:800">📋 ${esc(activeBldgTag())} — Poora Hisab Report</div>
+          <div style="font-size:.78em;color:var(--muted)">${monthName(UI.month)} · Unmasked Owner Report (${occ.length} Kirayedar)</div>
         </div>
         <div style="display:flex;gap:6px">
           <button class="btn btn-primary btn-sm" onclick="exportOwnerCSV()">⬇️ Owner CSV</button>
@@ -1826,7 +1985,7 @@ function renderReportSub(){
 }
 
 function renderRemindersSub(){
-  const baki = DB.rooms.filter(r=>!r.vacant && calcRoomSummary(r, UI.month).totalDue > 0);
+  const baki = getScopedRooms().filter(r=>!r.vacant && calcRoomSummary(r, UI.month).totalDue > 0);
   const kp = getKycPhoneStats();
   return `
     <div class="card">
@@ -1859,8 +2018,8 @@ function renderBackupTab(){
   return `
     <div class="sub-tabs">
       <button class="sub-tab ${UI.backupSub==='backup'?'active':''}" onclick="UI.backupSub='backup';render()">💾 Backup</button>
-      <button class="sub-tab ${UI.backupSub==='archive'?'active':''}" onclick="UI.backupSub='archive';render()">📦 Archive (${DB.archive.length})</button>
-      <button class="sub-tab ${UI.backupSub==='trash'?'active':''}" onclick="UI.backupSub='trash';render()">🗑️ Trash (${DB.trash.length})</button>
+      <button class="sub-tab ${UI.backupSub==='archive'?'active':''}" onclick="UI.backupSub='archive';render()">📦 Archive (${(UI.building==='ALL'?DB.archive:DB.archive.filter(a=>(a.building||'')===UI.building)).length})</button>
+      <button class="sub-tab ${UI.backupSub==='trash'?'active':''}" onclick="UI.backupSub='trash';render()">🗑️ Trash (${(UI.building==='ALL'?DB.trash:DB.trash.filter(t=>(t.building||'')===UI.building)).length})</button>
     </div>
     ${UI.backupSub==='backup' ? `
       ${typeof renderCloudCardHtml === 'function' ? renderCloudCardHtml() : ''}
@@ -1889,7 +2048,7 @@ function renderBackupTab(){
         <button class="btn btn-danger btn-block" onclick="resetAllDataZero()">🗑️ Saara Data Zero Karein (Full Reset)</button>
       </div>
     ` : UI.backupSub==='archive' ? `
-      ${DB.archive.length ? DB.archive.slice().reverse().map(a=>`
+      ${(UI.building==='ALL'?DB.archive:DB.archive.filter(a=>(a.building||'')===UI.building)).length ? (UI.building==='ALL'?DB.archive:DB.archive.filter(a=>(a.building||'')===UI.building)).slice().reverse().map(a=>`
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <b>${esc(a.roomNo)} • ${esc(a.name)}</b>
@@ -1903,7 +2062,7 @@ function renderBackupTab(){
         </div>
       `).join('') : '<div class="card empty-box">Koi purana kirayedar archive nahi hai.</div>'}
     ` : `
-      ${DB.trash.length ? DB.trash.slice().reverse().map(t=>`
+      ${(UI.building==='ALL'?DB.trash:DB.trash.filter(t=>(t.building||'')===UI.building)).length ? (UI.building==='ALL'?DB.trash:DB.trash.filter(t=>(t.building||'')===UI.building)).slice().reverse().map(t=>`
         <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <div>
             <b>${esc(t.roomNo)} • ${esc(t.name||'Khali')}</b>
@@ -1996,7 +2155,7 @@ function renderSettingsTab(){
     <div class="card">
       <div style="font-weight:800;margin-bottom:6px">🩺 Live Diagnostics</div>
       <div style="font-size:.82em;color:var(--muted);line-height:1.7">
-        • Version: <b>v4.3.1 · Strict Anti-Loss + Smart Merge (Full Audit Fixed)</b><br>
+        • Version: <b>v4.4.1 · Building-Wise Alag Hisab (Full Audit Fixed)</b><br>
         • Cloud Status: <b>${typeof getCloudStatusLabel === 'function' ? esc(getCloudStatusLabel()) : 'Offline'}</b><br>
         • Storage Key: <code>${STORAGE_KEY}</code> (${(lsBytes/1024).toFixed(1)} KB)<br>
         • Rooms: <b>${DB.rooms.length}</b> · Payments: <b>${DB.payments.length}</b> · Archive: <b>${DB.archive.length}</b><br>
@@ -2016,10 +2175,7 @@ function saveOwnerSettings(){
   if(fineEl) DB.settings.defaultFine = Math.max(0, num(fineEl.value));
   DB.settings.buildings = document.getElementById('setBldgs').value.split(',').map(x=>x.trim()).filter(Boolean);
   if(!DB.settings.buildings.length) DB.settings.buildings = ['Building 1'];
-  if(UI.building !== 'ALL'){
-    const validBldgs = new Set([...DB.settings.buildings, ...DB.rooms.map(r=>r.building).filter(Boolean)]);
-    if(!validBldgs.has(UI.building)) UI.building = 'ALL';
-  }
+  ensureValidActiveBuilding();
   if(saveDB(true, {reason:'Settings Save'})){
     applyAppearance();
     beep('save');
@@ -2069,6 +2225,10 @@ function toggleFeature(k){
     return;
   }
   DB.settings.features[k] = !F(k);
+  if(k==='buildingTags' && !F('buildingTags')){
+    UI.building = 'ALL';
+    try{ localStorage.setItem('ghar_hisab_active_bldg', 'ALL'); }catch(e){}
+  }
   saveDB(); applyAppearance(); render();
   if(k==='beepSound' && F('beepSound')) beep('pay', true);
 }
@@ -2105,7 +2265,8 @@ function closeModal(){
 function openRoomModal(roomId=null, focusSection=null, prefill=null){
   const r = roomId ? DB.rooms.find(x=>x.id===roomId) : null;
   const b = r ? getBillRecord(r, UI.month) : {prev:0, curr:0, rate:DB.settings.elecRate||10, extra:0, fine:0};
-  const bldgs = DB.settings.buildings && DB.settings.buildings.length ? DB.settings.buildings : ['Building 1'];
+  const bldgs = getAllBuildings();
+  const selBldg = r ? (r.building || bldgs[0]) : defaultBldgForNew();
   const kycDocs = r ? getRoomKyc(r.id) : [];
   const initRoomNo = r ? r.roomNo : (prefill && prefill.roomNo ? prefill.roomNo : '');
   const initBarcode = r ? (r.barcode||'') : (prefill && prefill.barcode ? prefill.barcode : '');
@@ -2122,7 +2283,7 @@ function openRoomModal(roomId=null, focusSection=null, prefill=null){
       <div class="fld"><label>Room No. *</label><input id="rmNo" class="inp" placeholder="R01" value="${esc(initRoomNo)}"></div>
       <div class="fld"><label>Building</label>
         <select id="rmBldg" class="inp">
-          ${bldgs.map(bl=>`<option value="${esc(bl)}" ${r&&r.building===bl?'selected':''}>${esc(bl)}</option>`).join('')}
+          ${bldgs.map(bl=>`<option value="${esc(bl)}" ${selBldg===bl?'selected':''}>${esc(bl)}</option>`).join('')}
         </select>
       </div>
     </div>
@@ -3019,7 +3180,7 @@ function buildRentReminderMsg(r, s, sc, tone, includeIdReq){
 }
 
 function openSmartReminderModal(focusRoomId=null){
-  const pending = DB.rooms
+  const pending = getScopedRooms()
     .filter(r=>!r.vacant && calcRoomSummary(r, UI.month).totalDue > 0)
     .map(r=>({r, s:calcRoomSummary(r, UI.month), sc:calcTrustScore(r)}))
     .sort((a,b)=>{
@@ -3096,11 +3257,11 @@ function renderSmartReminderModalContent(pending){
     }).join('')}
   `;
 
-  showModal(`🔔 Smart Reminder Queue (${pending.length})`, body, `<button class="btn btn-soft" onclick="closeModal()">Band Karein</button>`);
+  showModal(`🔔 Reminder · ${esc(activeBldgTag())} (${pending.length})`, body, `<button class="btn btn-soft" onclick="closeModal()">Band Karein</button>`);
 }
 
 function refreshRentReminder(focusId){
-  const pending = DB.rooms
+  const pending = getScopedRooms()
     .filter(r=>!r.vacant && calcRoomSummary(r, UI.month).totalDue > 0)
     .map(r=>({r, s:calcRoomSummary(r, UI.month), sc:calcTrustScore(r)}))
     .sort((a,b)=>a.sc.score - b.sc.score);
@@ -3174,7 +3335,7 @@ function openKycReminderModal(filter='ALL', focusRoomId=null){
     }).join('') : `<div class="empty-box">🎉 Is category mein kuch bhi pending nahi hai!</div>`}
   `;
 
-  showModal('🪪 KYC & Phone Reminder', body, `<button class="btn btn-soft" onclick="closeModal()">Band Karein</button>`);
+  showModal(`🪪 KYC & Phone · ${esc(activeBldgTag())}`, body, `<button class="btn btn-soft" onclick="closeModal()">Band Karein</button>`);
   if(typeof preloadVoiceCache === 'function') preloadVoiceCache();
 }
 
@@ -3340,8 +3501,8 @@ function saveElecModal(roomId){
 
 /* ================== BULK METER READING MODAL ================== */
 function openBulkMeterModal(){
-  const occ = DB.rooms.filter(r=>!r.vacant).sort((a,b)=>String(a.roomNo).localeCompare(String(b.roomNo),undefined,{numeric:true}));
-  if(!occ.length){ toast('Pehle rooms add karein'); return; }
+  const occ = getScopedRooms().filter(r=>!r.vacant).sort((a,b)=>String(a.roomNo).localeCompare(String(b.roomNo),undefined,{numeric:true}));
+  if(!occ.length){ toast(`${activeBldgTag()} me abhi koi bhara room nahi hai`); return; }
   const rows = occ.map(r=>{
     const b = getBillRecord(r, UI.month);
     return `<tr>
@@ -3352,7 +3513,7 @@ function openBulkMeterModal(){
     </tr>`;
   }).join('');
 
-  showModal(`⚡ Bulk Meter Reading (${monthName(UI.month)})`, `
+  showModal(`⚡ Bulk Meter · ${esc(activeBldgTag())} (${monthName(UI.month)})`, `
     <div class="tbl-wrap"><table class="tbl">
       <thead><tr><th>Room</th><th>Purani</th><th>Nayi Reading</th><th>Bijli</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -3369,7 +3530,7 @@ function updBulkPreview(rid, prev, rate){
 }
 function saveBulkMeter(){
   if(!guardDoubleTap()) return;
-  const occ = DB.rooms.filter(r=>!r.vacant);
+  const occ = getScopedRooms().filter(r=>!r.vacant);
   let resetWarn = [];
   occ.forEach(r=>{
     const b = getBillRecord(r, UI.month);
@@ -3387,10 +3548,13 @@ function saveBulkMeter(){
 
 /* ================== BOOK ENTRY GRID MODAL ================== */
 function openBookEntryModal(){
+  const bldgs = getAllBuildings();
+  const defB = defaultBldgForNew();
+  const curCnt = getScopedRooms(defB).length;
   let rows = '';
   for(let i=1;i<=10;i++){
     rows += `<tr>
-      <td><input class="inp bk-no" style="width:62px;padding:6px" placeholder="R${String(DB.rooms.length+i).padStart(2,'0')}"></td>
+      <td><input class="inp bk-no" style="width:62px;padding:6px" placeholder="R${String(curCnt+i).padStart(2,'0')}"></td>
       <td><input class="inp bk-nm" style="width:110px;padding:6px" placeholder="Naam"></td>
       <td><input class="inp bk-ph" type="tel" maxlength="10" style="width:105px;padding:6px" placeholder="Phone"></td>
       <td><input class="inp bk-rt" type="number" style="width:76px;padding:6px" placeholder="Rent"></td>
@@ -3399,6 +3563,12 @@ function openBookEntryModal(){
     </tr>`;
   }
   showModal('📚 Book Entry (Register Se Fast Add)', `
+    <div class="fld" style="margin-bottom:8px">
+      <label>🏢 Kis Building Mein Rooms Jodne Hain?</label>
+      <select id="bkTargetBldg" class="inp">
+        ${bldgs.map(b=>`<option value="${esc(b)}" ${b===defB?'selected':''}>${esc(b)}</option>`).join('')}
+      </select>
+    </div>
     <div style="font-size:.8em;color:var(--muted);margin-bottom:8px">Jitne rooms bharne hain bhar dein (khali rows skip ho jayengi).</div>
     <div class="tbl-wrap"><table class="tbl">
       <thead><tr><th>Room*</th><th>Naam</th><th>Phone</th><th>Kiraya</th><th>Pichla Baki</th><th>Meter</th></tr></thead>
@@ -3412,7 +3582,9 @@ function openBookEntryModal(){
 }
 
 function saveBookEntry(){
+  if(!guardDoubleTap()) return;
   const trs = document.querySelectorAll('#bkTbody tr');
+  const bldgVal = (document.getElementById('bkTargetBldg') ? document.getElementById('bkTargetBldg').value : defaultBldgForNew());
   let added = 0;
   trs.forEach(tr=>{
     const roomNo = tr.querySelector('.bk-no').value.trim();
@@ -3426,8 +3598,8 @@ function saveBookEntry(){
       openingDue:Math.max(0,num(tr.querySelector('.bk-op').value)),
       prevMeter:Math.max(0,num(tr.querySelector('.bk-mt').value)),
       elecRate:DB.settings.elecRate||10,
-      building:(DB.settings.buildings&&DB.settings.buildings[0])||'Building 1',
-      floor:'', members:1, moveIn:todayISO()
+      building:bldgVal,
+      floor:'', members:1, moveIn:todayISO(), updatedAt:Date.now()
     });
     added++;
   });
@@ -3440,7 +3612,15 @@ function saveBookEntry(){
 function openCsvUploadModal(){
   window._csvParsed = [];
   window._csvMeta = {hasHeader:false, cols:[]};
-  showModal('📥 CSV / Copy-Paste Book Upload', `
+  const bldgs = getAllBuildings();
+  const defB = defaultBldgForNew();
+  showModal(`📥 CSV Upload · ${esc(activeBldgTag())}`, `
+    <div class="fld" style="margin-bottom:8px">
+      <label>🏢 Default Building (agar CSV me Building column na ho)</label>
+      <select id="csvTargetBldg" class="inp">
+        ${bldgs.map(b=>`<option value="${esc(b)}" ${b===defB?'selected':''}>${esc(b)}</option>`).join('')}
+      </select>
+    </div>
     <div style="display:flex;gap:7px;margin-bottom:9px;flex-wrap:wrap;align-items:center">
       <button type="button" class="btn btn-accent btn-sm" onclick="pickFile('csvFileInp')">📁 CSV / TXT File Chunein</button>
       <input id="csvFileInp" type="file" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0" onchange="readCsvFile(this)">
@@ -3652,7 +3832,7 @@ function parseCsvLines(raw){
       out.push({
         roomNo,
         barcode: get('barcode') || '',
-        building: get('building') || (DB.settings.buildings&&DB.settings.buildings[0]) || 'Building 1',
+        building: get('building') || '',
         floor: get('floor') || '',
         name: vacant ? '' : rawName,
         vacant,
@@ -3679,7 +3859,7 @@ function parseCsvLines(raw){
       const deposit = Math.max(0, cleanMoney(cols[6]));
       out.push({
         roomNo,
-        building:(DB.settings.buildings&&DB.settings.buildings[0])||'Building 1',
+        building:'',
         floor:'',
         name,
         vacant:!name,
@@ -3738,23 +3918,51 @@ function importCsvData(mode){
   if(!window._csvParsed || !window._csvParsed.length) previewCsvData();
   const arr = window._csvParsed || [];
   if(!arr.length){ toast('⚠️ Pehle CSV file chunein ya text paste karein'); return; }
-  if(mode==='replace' && !confirm(`Purane saare rooms replace hokar ${arr.length} rooms save honge. Continue karein?`)) return;
+  const bSel = document.getElementById('csvTargetBldg');
+  const targetBldg = (bSel && bSel.value) || defaultBldgForNew();
+  const hasMultiBldgInCsv = new Set(arr.map(x=>x.building).filter(Boolean)).size > 1;
+  const isScopedReplace = mode === 'replace' && (UI.building !== 'ALL' || !hasMultiBldgInCsv) && getAllBuildings().length > 1;
+  const replaceBldg = targetBldg;
+
+  if(mode==='replace'){
+    const msg = isScopedReplace
+      ? `Sirf "${replaceBldg}" ke purane rooms replace hokar ${arr.length} rooms save honge (baaki buildings 100% safe rahengi). Continue karein?`
+      : `Sabhi buildings ke purane rooms replace hokar ${arr.length} rooms save honge. Continue karein?`;
+    if(!confirm(msg)) return;
+  }
 
   const impPaidEl = document.getElementById('csvImportPaid');
   const shouldImportPaid = !impPaidEl || impPaidEl.checked;
 
   if(mode==='replace'){
-    DB.rooms = [];
-    DB.bills = {};
-    DB.kycMeta = {};
-    if(shouldImportPaid){
-      DB.payments = DB.payments.filter(p=>p.month !== UI.month);
+    if(isScopedReplace){
+      const dropIds = new Set(DB.rooms.filter(r=>String(r.building||'').trim()===replaceBldg).map(r=>r.id));
+      dropIds.forEach(id=>{ markDeletedId(id); delete DB.kycMeta[id]; });
+      DB.rooms = DB.rooms.filter(r=>!dropIds.has(r.id));
+      Object.keys(DB.bills).forEach(k=>{
+        const rid = k.replace(/_\d{4}-\d{2}$/, '');
+        if(dropIds.has(rid)) delete DB.bills[k];
+      });
+      if(shouldImportPaid){
+        DB.payments.forEach(p=>{ if(p.month === UI.month && dropIds.has(p.roomId)) markDeletedId(p.id); });
+        DB.payments = DB.payments.filter(p=>!(p.month === UI.month && dropIds.has(p.roomId)));
+      }
+    } else {
+      DB.rooms.forEach(r=>markDeletedId(r.id));
+      DB.rooms = [];
+      DB.bills = {};
+      DB.kycMeta = {};
+      if(shouldImportPaid){
+        DB.payments.forEach(p=>{ if(p.month === UI.month) markDeletedId(p.id); });
+        DB.payments = DB.payments.filter(p=>p.month !== UI.month);
+      }
     }
   }
 
   let savedCnt = 0;
   arr.forEach(x=>{
-    let target = DB.rooms.find(r=>r.roomNo.toLowerCase()===x.roomNo.toLowerCase());
+    const rowBldg = x.building || targetBldg;
+    let target = DB.rooms.find(r=>r.roomNo.toLowerCase()===x.roomNo.toLowerCase() && (r.building||'')===rowBldg);
     if(target && mode==='merge'){
       if(!x.vacant && x.name){ target.name = x.name; target.vacant = false; }
       if(x.phone) target.phone = x.phone;
@@ -3763,7 +3971,7 @@ function importCsvData(mode){
       if(x.deposit > 0) target.deposit = x.deposit;
       if(x.moveIn) target.moveIn = x.moveIn;
       if(x.members > 1) target.members = x.members;
-      if(x.building) target.building = x.building;
+      target.building = rowBldg;
       if(x.barcode) target.barcode = x.barcode;
     } else {
       target = {
@@ -3778,7 +3986,7 @@ function importCsvData(mode){
         openingDue:x.openingDue,
         prevMeter:x.prevMeter,
         elecRate:x.elecRate || DB.settings.elecRate || 10,
-        building:x.building || (DB.settings.buildings&&DB.settings.buildings[0]) || 'Building 1',
+        building:rowBldg,
         floor:x.floor || '',
         members:x.members || 1,
         moveIn:x.moveIn || todayISO()
@@ -3861,12 +4069,13 @@ function findRoomByScanCode(rawCode){
   const {raw, clean} = normalizeScanCode(rawCode);
   const rl = raw.toLowerCase(), cl = clean.toLowerCase();
   if(!cl && !rl) return null;
-  return DB.rooms.find(x=>{
+  const match = x => {
     const rno = String(x.roomNo||'').trim().toLowerCase();
     const bc = String(x.barcode||'').trim().toLowerCase();
     const id = String(x.id||'').trim().toLowerCase();
     return (bc && (bc === rl || bc === cl)) || (rno && (rno === cl || rno === rl)) || (id === rl || id === cl);
-  }) || null;
+  };
+  return getScopedRooms().find(match) || DB.rooms.find(match) || null;
 }
 
 function openScannerModal(){
@@ -4001,17 +4210,54 @@ function closeScannerStream(){
   if(UI.scannerStream){ UI.scannerStream.getTracks().forEach(t=>t.stop()); UI.scannerStream=null; UI.torchOn=false; }
 }
 
+function openScannedRoomChoice(roomId){
+  const r = DB.rooms.find(x=>x.id===roomId);
+  closeModal();
+  if(!r) return;
+  toast(`✅ Room mila: ${r.roomNo} (${r.building||''})`);
+  if(r.vacant) openRoomModal(r.id); else openPayModal(r.id);
+}
 function jumpScannedRoom(code){
   const {raw, clean} = normalizeScanCode(code);
   if(!raw && !clean){ toast('⚠️ Barcode / Room No. khali hai'); return; }
-  const r = findRoomByScanCode(raw);
-  closeModal();
-  if(r){
-    toast(`✅ Room mila: ${r.roomNo}`);
-    if(r.vacant) openRoomModal(r.id);
-    else openPayModal(r.id);
+  const rl = raw.toLowerCase(), cl = clean.toLowerCase();
+  // First check exact custom barcode match (always unique)
+  const exactBc = DB.rooms.find(x => x.barcode && (x.barcode.trim().toLowerCase() === rl || x.barcode.trim().toLowerCase() === cl));
+  if(exactBc){
+    closeModal();
+    toast(`✅ Room mila: ${exactBc.roomNo} (${exactBc.building||''})`);
+    if(exactBc.vacant) openRoomModal(exactBc.id); else openPayModal(exactBc.id);
     return;
   }
+  // Next check scoped rooms, then all rooms
+  const matchFn = x => {
+    const rno = String(x.roomNo||'').trim().toLowerCase();
+    const id = String(x.id||'').trim().toLowerCase();
+    return (rno && (rno === cl || rno === rl)) || (id === rl || id === cl);
+  };
+  const scopedMatches = getScopedRooms().filter(matchFn);
+  const matches = scopedMatches.length ? scopedMatches : DB.rooms.filter(matchFn);
+  closeModal();
+
+  if(matches.length === 1){
+    const r = matches[0];
+    toast(`✅ Room mila: ${r.roomNo} (${r.building||''})`);
+    if(r.vacant) openRoomModal(r.id); else openPayModal(r.id);
+    return;
+  }
+  if(matches.length > 1){
+    const btns = matches.map(r=>`
+      <button type="button" class="btn btn-soft btn-block" style="justify-content:space-between;margin-bottom:7px" onclick="openScannedRoomChoice('${r.id}')">
+        <span>🏢 <b>${esc(r.building||'Building')}</b> · ${esc(r.roomNo)}</span>
+        <span style="color:var(--muted)">${esc(r.vacant?'Khali':r.name)} ➔</span>
+      </button>`).join('');
+    showModal(`🏢 Kis Building Ka ${esc(clean)} Kholna Hai?`, `
+      <div style="font-size:.82em;color:var(--muted);margin-bottom:9px">Same Room No. ${matches.length} buildings me mila hai — apni building chunein:</div>
+      ${btns}
+    `, `<button type="button" class="btn btn-soft" onclick="closeModal()">Cancel</button>`);
+    return;
+  }
+
   // Naya barcode mila -> seedha Naya Room Add modal kholein (prefilled!)
   const suggestedRoomNo = (clean.length <= 10 && /^[A-Za-z0-9\-_]+$/.test(clean)) ? clean.toUpperCase() : '';
   openRoomModal(null, null, {barcode: raw, roomNo: suggestedRoomNo});
@@ -4054,14 +4300,16 @@ function code128SVG(text){
 }
 
 function openBarcodesModal(){
-  if(!DB.rooms.length){ toast('Pehle rooms add karein'); return; }
-  const cards = DB.rooms.slice().sort((a,b)=>String(a.roomNo).localeCompare(String(b.roomNo),undefined,{numeric:true})).map(r=>`
+  const scoped = getScopedRooms();
+  if(!scoped.length){ toast(`Pehle ${activeBldgTag()} me rooms add karein`); return; }
+  const cards = scoped.slice().sort((a,b)=>String(a.roomNo).localeCompare(String(b.roomNo),undefined,{numeric:true})).map(r=>`
     <div style="border:1px dashed #94a3b8;border-radius:10px;padding:8px;text-align:center;background:#fff;color:#000">
-      <div style="font-weight:800;font-size:.85em;margin-bottom:3px">${esc(DB.settings.ownerName||'Ghar Hisab')} · ${esc(r.roomNo)}</div>
+      <div style="font-weight:800;font-size:.82em;margin-bottom:2px">${esc(r.building || DB.settings.ownerName || 'Ghar Hisab')} · ${esc(r.roomNo)}</div>
+      ${r.name && !r.vacant ? `<div style="font-size:.72em;color:#475569;margin-bottom:2px">${esc(r.name)}</div>` : ''}
       ${code128SVG(r.barcode || r.roomNo)}
     </div>
   `).join('');
-  showModal('🏷️ Room Barcode Stickers (Code 128)', `
+  showModal(`🏷️ Barcode Stickers · ${esc(activeBldgTag())} (${scoped.length})`, `
     <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">${cards}</div>
   `, `<button class="btn btn-primary" onclick="window.print()">🖨️ Print Stickers</button><button class="btn btn-soft" onclick="closeModal()">Band Karein</button>`);
 }
@@ -4152,8 +4400,9 @@ async function undoLastAutoBackup(){
 }
 
 function exportOwnerCSV(){
+  const scoped = getScopedRooms();
   const hdr = ['RoomNo','Building','Barcode','Name','FullPhone','JoinDate','Members','Deposit','IDProofCount','Rent','PrevMeter','CurrMeter','Units','BijliAmt','ExtraFine','PichlaBaki','Paid','KulBaki','TrustScore','Status'];
-  const rows = DB.rooms.map(r=>{
+  const rows = scoped.map(r=>{
     const s = calcRoomSummary(r, UI.month);
     const sc = calcTrustScore(r);
     return [
@@ -4164,8 +4413,9 @@ function exportOwnerCSV(){
     ].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',');
   });
   const csv = '\uFEFF' + hdr.join(',') + '\n' + rows.join('\n');
-  triggerDownload(`GharHisab_FullHisab_${UI.month}.csv`, csv, 'text/csv;charset=utf-8');
-  toast('📊 Owner Unmasked CSV download ho gaya!');
+  const safeB = UI.building === 'ALL' ? 'AllBuildings' : String(UI.building).replace(/[^a-zA-Z0-9_-]/g, '_');
+  triggerDownload(`GharHisab_${safeB}_${UI.month}.csv`, csv, 'text/csv;charset=utf-8');
+  toast(`📊 ${activeBldgTag()} CSV download ho gaya!`);
 }
 
 async function resetAllDataZero(){
@@ -4175,6 +4425,8 @@ async function resetAllDataZero(){
   localStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem(BAK_KEY);
   localStorage.removeItem(CONFLICT_BAK);
+  localStorage.removeItem('ghar_hisab_active_bldg');
+  UI.building = 'ALL';
   try{ await idbClear(); }catch(e){}
   DB = emptyState();
   if(typeof CLOUD !== 'undefined'){ CLOUD.conflict = false; _conflictShown = false; }
@@ -4958,7 +5210,7 @@ function smartMergeStates(localRaw, remoteRaw){
   });
 
   return {
-    version: '4.3',
+    version: '4.4',
     settings,
     rooms: Object.values(roomMap),
     bills,
@@ -5445,7 +5697,8 @@ function doCloudLogout(){
     }
     stopCloudListener();
     DB = emptyState();
-    [STORAGE_KEY, BAK_KEY, SYNC_KEY, DOCQ_KEY, CONFLICT_BAK, SEEN_KEY].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });
+    UI.building = 'ALL';
+    [STORAGE_KEY, BAK_KEY, SYNC_KEY, DOCQ_KEY, CONFLICT_BAK, SEEN_KEY, 'ghar_hisab_active_bldg'].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });
     SYNC.baseRev = 0; SYNC.dirty = false; SYNC.known = false; SYNC.ver++;
     SYNC.lastCloudRooms = 0; SYNC.lastCloudPays = 0; SYNC.lastCloudPaidSum = 0;
     DOCQ = {up:[], del:[]}; _conflictShown = false; CLOUD.conflict = false;
