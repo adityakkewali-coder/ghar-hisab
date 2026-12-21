@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#059669">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ghar Hisab v4.4.1 · Building-Wise Audited</title>
+<title>Ghar Hisab v4.6.4 · Final Audited Safe</title>
 <style>
 :root{
   --bg:#f1f5f9;--surface:#ffffff;--surface2:#f8fafc;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;
@@ -127,6 +127,26 @@ button{cursor:pointer;border:none;background:none;}
 .b-warn{background:var(--warn-soft);color:var(--warn);}
 .b-muted{background:var(--surface2);color:var(--muted);border:1px solid var(--border);}
 .b-click{cursor:pointer;border:1px dashed currentColor;}
+.rm-avatar{
+  width:42px;height:42px;border-radius:11px;object-fit:cover;flex-shrink:0;
+  background:var(--primary-soft);color:var(--primary-dark);font-weight:800;font-size:1em;
+  display:flex;align-items:center;justify-content:center;border:1.5px solid var(--border);
+  cursor:pointer;overflow:hidden;
+}
+.rm-avatar img{width:100%;height:100%;object-fit:cover;display:block;}
+.prof-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;}
+.prof-hero{display:flex;align-items:center;gap:13px;}
+.prof-avatar{
+  width:86px;height:86px;border-radius:18px;object-fit:cover;flex-shrink:0;
+  background:var(--primary-soft);color:var(--primary-dark);font-weight:800;font-size:2em;
+  display:flex;align-items:center;justify-content:center;border:2px solid var(--primary);
+  cursor:pointer;overflow:hidden;position:relative;
+}
+.prof-avatar img{width:100%;height:100%;object-fit:cover;display:block;}
+.prof-kv{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:.86em;}
+.prof-kv:last-child{border-bottom:none;padding-bottom:0;}
+.prof-kv-k{color:var(--muted);font-weight:600;flex-shrink:0;}
+.prof-kv-v{font-weight:700;text-align:right;word-break:break-word;}
 .room-card{position:relative;}
 .room-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;}
 .room-title{font-weight:800;font-size:1.05em;display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
@@ -185,8 +205,9 @@ button{cursor:pointer;border:none;background:none;}
   justify-content:flex-end;flex-shrink:0;background:var(--surface2);
 }
 .health-bar{height:12px;border-radius:99px;overflow:hidden;display:flex;background:var(--surface2);border:1px solid var(--border);}
-.sub-tabs{display:flex;gap:6px;margin-bottom:11px;background:var(--surface2);padding:4px;border-radius:12px;border:1px solid var(--border);}
-.sub-tab{flex:1;padding:7px 8px;border-radius:9px;font-weight:700;font-size:.8em;color:var(--muted);text-align:center;}
+.sub-tabs{display:flex;gap:5px;margin-bottom:11px;background:var(--surface2);padding:4px;border-radius:12px;border:1px solid var(--border);overflow-x:auto;scrollbar-width:none;}
+.sub-tabs::-webkit-scrollbar{display:none;}
+.sub-tab{flex:1 0 auto;white-space:nowrap;padding:7px 9px;border-radius:9px;font-weight:700;font-size:.78em;color:var(--muted);text-align:center;}
 .sub-tab.active{background:var(--surface);color:var(--primary);box-shadow:0 1px 4px rgba(0,0,0,.08);}
 .switch-row{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
@@ -295,7 +316,7 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
 
 <header class="app-hdr">
   <div class="hdr-left">
-    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.4.1 Safe</span></div>
+    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.6.4 Safe</span></div>
     <div class="hdr-sub" id="hdrSub" onclick="openTab('settings')" style="cursor:pointer">☁️ Connecting...</div>
   </div>
   <div class="hdr-actions">
@@ -370,7 +391,7 @@ function currentYM(){
 
 function emptyState(){
   return {
-    version:'4.4',
+    version:'4.6',
     settings:{
       ownerName:'Ghar Hisab',
       upiId:'',
@@ -392,6 +413,7 @@ function emptyState(){
     kycReminded:{}, // `${roomId}` -> YYYY-MM-DD
     kycMeta:{},     // `${roomId}` -> [{id, type, name, mime, size, date}]
     expenses:[],    // preserved for v4.0 cloud compatibility
+    elecMeta:{},    // `${bldg}_${ym}` -> {mainUnits, boardBill, note, updatedAt}
     deletedIds:{},  // tombstones so Smart Merge never resurrects deleted items
     updatedAt:Date.now()
   };
@@ -400,11 +422,14 @@ function emptyState(){
 let DB = loadDB();
 let UI = {
   tab:'home',
+  prevTab:'rooms',
+  profileRoomId:null,
   month: currentYM(),
   search:'',
   building:(function(){try{return localStorage.getItem('ghar_hisab_active_bldg')||'ALL';}catch(e){return 'ALL';}})(),
   statusFilter:'ALL',
-  billSub:'payments', // payments | graphs | report | reminders
+  billSub:'bijli',    // bijli | payments | graphs | report | reminders
+  elecFilter:'ALL',   // ALL | BAKI | PAID | NOREAD
   graphFilter:'ALL',
   graphSort:'worst',
   backupSub:'backup', // backup | archive | trash
@@ -444,6 +469,7 @@ function normalizeLegacyData(parsed){
   if(!merged.settings.pin && ps.pinCode && String(ps.pinCode).length === 4) merged.settings.pin = String(ps.pinCode);
   if(!Array.isArray(merged.expenses)) merged.expenses = [];
   if(!merged.settings.voiceClips || typeof merged.settings.voiceClips !== 'object') merged.settings.voiceClips = {};
+  if(!merged.elecMeta || typeof merged.elecMeta !== 'object') merged.elecMeta = {};
   if(!merged.deletedIds || typeof merged.deletedIds !== 'object') merged.deletedIds = {};
   if(!merged.updatedAt) merged.updatedAt = Date.now();
   merged.settings.features = Object.assign({...DEFAULT_FEATURES}, ps.features || {});
@@ -499,7 +525,7 @@ function normalizeLegacyData(parsed){
     const members = Array.isArray(r.members) && r.members.length
       ? Math.max(r.members.length, Math.round(pickFirstNum(r, ['expectedPeople'], 1)))
       : Math.max(1, Math.round(pickFirstNum(r, ['expectedPeople','members','membersCount','people','log','persons','occupants'], 1)));
-    const building = String(pickFirst(r, ['building','bldg','tower','block'], (merged.settings.buildings && merged.settings.buildings[0]) || 'Building 1'));
+    const building = String(pickFirst(r, ['building','bldg','tower','block'], (merged.settings.buildings && merged.settings.buildings[0]) || 'Building 1')).trim() || 'Building 1';
     const floor = String(pickFirst(r, ['floor','manzil'], ''));
     const hasRealName = !!tName && !/^(khali|vacant)$/i.test(tName);
     const isVacant = !hasRealName || (r.vacant === true && !hasRealName);
@@ -518,6 +544,15 @@ function normalizeLegacyData(parsed){
     r.building = building;
     r.floor = floor;
     r.barcode = String(pickFirst(r, ['barcode','barcodeNo','qrCode','qr','scanCode','stickerCode'], ''));
+    r.photoId = String(pickFirst(r, ['photoId','avatarId','tenantPhotoId'], ''));
+    r.depositDate = String(pickFirst(r, ['depositDate','advanceDate'], '')).slice(0,10);
+    r.depositMode = String(pickFirst(r, ['depositMode','advanceMode'], 'Cash'));
+    r.idType = String(pickFirst(r, ['idType','kycType'], ''));
+    r.idNumber = String(pickFirst(r, ['idNumber','idNo','aadhaarNo','aadharNo'], ''));
+    r.fatherName = String(pickFirst(r, ['fatherName','guardianName','father'], ''));
+    r.address = String(pickFirst(r, ['address','homeAddress','permanentAddress'], ''));
+    r.occupation = String(pickFirst(r, ['occupation','work','job'], ''));
+    r.tenantNote = String(pickFirst(r, ['tenantNote','note','remarks'], ''));
 
     // Backfill KYC docs from legacy room properties (including v4.0 docIds)
     const legacyDocs = r.kycDocs || r.docIds || r.kyc || r.docs || r.documents;
@@ -718,6 +753,9 @@ function normalizeLegacyData(parsed){
     if(item.finalBalance == null) item.finalBalance = null;
     item.note = String(pickFirst(item, ['note','settlementNote'], ''));
     if(!Array.isArray(item.docIds)) item.docIds = [];
+    item.photoId = String(pickFirst(item, ['photoId','avatarId'], ''));
+    item.moveIn = String(pickFirst(item, ['moveIn','joinDate'], '')).slice(0,10);
+    item.building = String(pickFirst(item, ['building','bldg'], '')).trim();
     return item;
   });
 
@@ -881,6 +919,71 @@ function maskPhone(p){
 function todayISO(){
   const d = new Date();
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function formatDateIN(iso){
+  if(!iso || !/^\d{4}-\d{2}-\d{2}/.test(String(iso))) return '-';
+  const [y,m,d] = String(iso).slice(0,10).split('-').map(Number);
+  const names = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return String(d).padStart(2,'0') + ' ' + (names[(m||1)-1]||'') + ' ' + y;
+}
+function calcStayDuration(iso){
+  if(!iso || !/^\d{4}-\d{2}-\d{2}/.test(String(iso))) return '';
+  const [y,m,d] = String(iso).slice(0,10).split('-').map(Number);
+  const start = new Date(y, (m||1)-1, d||1);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if(isNaN(start.getTime())) return '';
+  if(start > today) return 'Aane wale hain';
+  let years = today.getFullYear() - start.getFullYear();
+  let months = today.getMonth() - start.getMonth();
+  let days = today.getDate() - start.getDate();
+  if(days < 0){
+    const prevMonthLast = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+    days += prevMonthLast;
+    months -= 1;
+  }
+  if(months < 0){
+    months += 12;
+    years -= 1;
+  }
+  const parts = [];
+  if(years > 0) parts.push(years + ' saal');
+  if(months > 0) parts.push(months + ' mahine');
+  if(years === 0 && days > 0) parts.push(days + ' din');
+  if(!parts.length) return 'Aaj aaye hain';
+  return parts.join(' ') + ' se';
+}
+const PHOTO_URL_CACHE = {};
+function getTenantPhotoDocId(r){
+  if(!r) return '';
+  if(r.photoId) return r.photoId;
+  const kyc = getRoomKyc(r.id);
+  const tp = kyc.find(d => d && /tenant photo/i.test(String(d.type||'')));
+  return tp ? tp.id : '';
+}
+function tenantInitials(name, roomNo){
+  const n = String(name||'').trim();
+  if(!n) return String(roomNo||'R').slice(0,2).toUpperCase();
+  const w = n.split(/\s+/).filter(Boolean);
+  return (w.length > 1 ? (w[0][0] + w[1][0]) : n.slice(0,2)).toUpperCase();
+}
+async function hydrateRoomCardAvatars(){
+  const els = document.querySelectorAll('[data-avatar-doc]');
+  for(const el of els){
+    const docId = el.getAttribute('data-avatar-doc');
+    if(!docId) continue;
+    if(PHOTO_URL_CACHE[docId]){
+      el.innerHTML = `<img src="${PHOTO_URL_CACHE[docId]}" alt="Photo">`;
+      continue;
+    }
+    try{
+      const rec = await idbGet(docId);
+      if(rec && rec.dataUrl){
+        PHOTO_URL_CACHE[docId] = rec.dataUrl;
+        el.innerHTML = `<img src="${rec.dataUrl}" alt="Photo">`;
+      }
+    }catch(e){}
+  }
 }
 function monthName(ym){
   const [y,m] = ym.split('-').map(Number);
@@ -1207,7 +1310,8 @@ function getBillRecord(room, ym){
   const prev = rec.prevMeter != null ? num(rec.prevMeter) : getAutoPrevMeter(room, ym);
   const curr = rec.currMeter != null ? num(rec.currMeter) : prev;
   const units = Math.max(0, curr - prev);
-  const rate = rec.rate != null ? num(rec.rate) : num(room.elecRate || DB.settings.elecRate || 10);
+  const defRate = DB.settings.elecRate != null ? num(DB.settings.elecRate) : 10;
+  const rate = rec.rate != null ? num(rec.rate) : (room.elecRate != null ? num(room.elecRate) : defRate);
   const elecAmt = units * rate;
   const extra = num(rec.extra);
   // Wire Feature #15 (lateFineAuto): if ON, no manual fine saved yet, and past dueDay in current month, apply defaultFine
@@ -1240,11 +1344,125 @@ function calcRoomSummary(room, ym){
   const totalDue = room.vacant ? 0 : Math.max(0, openingDue + monthDue);
   const isPaid = !room.vacant && totalDue <= 0 && (b.monthBill > 0 || paidTotal > 0);
   const status = room.vacant ? 'Khali' : (totalDue <= 0 ? 'Paid' : 'Baki');
+  // Electricity-specific Paid vs Baki split (Rent settled first on partial payment; 100% Paid when totalDue <= 0)
+  const elecPaid = room.vacant
+    ? (b.elecAmt > 0 ? Math.min(b.elecAmt, paidMonth) : 0)
+    : (totalDue <= 0 ? b.elecAmt : Math.min(b.elecAmt, Math.max(0, paidMonth - b.rent)));
+  const elecDue = Math.max(0, b.elecAmt - elecPaid);
   return {
     ...b,
     pays, paidTotal, paidMonth, paidOpening,
-    openingDue, monthDue, totalDue, status, isPaid
+    openingDue, monthDue, totalDue, status, isPaid,
+    elecPaid, elecDue
   };
+}
+
+function calcElectricityStats(roomsArr, ym){
+  const list = (roomsArr || getScopedRooms()).filter(r => !r.vacant || getBillRecord(r, ym).units > 0);
+  let totalUnits = 0, totalElecAmt = 0, totalElecPaid = 0, totalElecDue = 0;
+  let readingDone = 0, readingPending = 0, elecPaidCnt = 0, elecBakiCnt = 0;
+  const rows = list.map(r => {
+    const s = calcRoomSummary(r, ym);
+    const rawBill = DB.bills[billKey(r.id, ym)];
+    const hasSavedRec = !!rawBill && (rawBill.meterEntered === true || s.curr > s.prev || num(rawBill.currMeter) > 0);
+    if(hasSavedRec || s.units > 0) readingDone++;
+    else if(!r.vacant) readingPending++;
+    totalUnits += s.units;
+    totalElecAmt += s.elecAmt;
+    totalElecPaid += s.elecPaid;
+    totalElecDue += s.elecDue;
+    if(s.elecAmt > 0){
+      if(s.elecDue <= 0) elecPaidCnt++;
+      else elecBakiCnt++;
+    }
+    return { r, s, hasSavedRec };
+  }).sort((a,b)=>String(a.r.roomNo).localeCompare(String(b.r.roomNo), undefined, {numeric:true}));
+  const elecPct = totalElecAmt > 0 ? Math.round((totalElecPaid / totalElecAmt) * 100) : 0;
+  return {
+    rows, totalRooms: list.length, totalUnits, totalElecAmt, totalElecPaid, totalElecDue,
+    readingDone, readingPending, elecPaidCnt, elecBakiCnt, elecPct
+  };
+}
+
+function elecMetaKey(bldgName, ym){
+  return String(bldgName || 'ALL').trim() + '__' + ym;
+}
+function getElecBoardRecord(bldgName, ym){
+  if(!DB.elecMeta || typeof DB.elecMeta !== 'object') DB.elecMeta = {};
+  if(bldgName === 'ALL'){
+    // Sum across all buildings if individual building board bills exist, else fallback to ALL key
+    const allB = getAllBuildings();
+    let mu = 0, bb = 0, anyB = false;
+    allB.forEach(bn => {
+      const rec = DB.elecMeta[elecMetaKey(bn, ym)];
+      if(rec && (num(rec.mainUnits) > 0 || num(rec.boardBill) > 0)){
+        mu += num(rec.mainUnits);
+        bb += num(rec.boardBill);
+        anyB = true;
+      }
+    });
+    if(anyB) return { mainUnits: mu, boardBill: bb, note: 'Sabhi Buildings ka kul', isAggregate: true };
+  }
+  const rec = DB.elecMeta[elecMetaKey(bldgName, ym)] || {};
+  return { mainUnits: num(rec.mainUnits), boardBill: num(rec.boardBill), note: String(rec.note || ''), isAggregate: false };
+}
+function openElecBoardModal(targetOverride=null){
+  const allB = getAllBuildings();
+  const hasMulti = allB.length > 1;
+  const bKey = targetOverride != null ? targetOverride : (UI.building === 'ALL' && hasMulti ? allB[0] : UI.building);
+  const rec = (DB.elecMeta && DB.elecMeta[elecMetaKey(bKey, UI.month)]) || {mainUnits:0, boardBill:0, note:''};
+  const scopedForKey = bKey === 'ALL' ? DB.rooms : DB.rooms.filter(r=>String(r.building||'').trim()===bKey);
+  const st = calcElectricityStats(scopedForKey, UI.month);
+  const bOpts = hasMulti
+    ? [...allB.map(b=>`<option value="${esc(b)}" ${bKey===b?'selected':''}>🏠 ${esc(b)}</option>`), `<option value="ALL" ${bKey==='ALL'?'selected':''}>🏢 Sabhi Buildings (Combined)</option>`].join('')
+    : `<option value="${esc(bKey)}" selected>${esc(bKey==='ALL'?'Sabhi Buildings':bKey)}</option>`;
+  showModal(`⚡ Main Meter / Bijli Board Bill`, `
+    ${hasMulti ? `
+    <div class="fld">
+      <label>🏢 Kis Building Ka Board Bill?</label>
+      <select id="ebTargetBldg" class="inp" onchange="openElecBoardModal(this.value)">${bOpts}</select>
+    </div>` : `<input id="ebTargetBldg" type="hidden" value="${esc(bKey)}">`}
+    <div style="font-size:.82em;color:var(--muted);margin-bottom:10px">
+      ${monthName(UI.month)} mein <b>${esc(bKey==='ALL'?'Sabhi Buildings':bKey)}</b> ke kamron ka sub-meter kharcha <b>${st.totalUnits} Units (${fmt(st.totalElecAmt)})</b> hai.
+      Bijli Vibhag ka main bill daalein taaki <b>Common/Motor Units</b> aur <b>Fayda-Nuksan</b> turant pata chale:
+    </div>
+    <div class="row2">
+      <div class="fld">
+        <label>Main Meter Units (Board Bill)</label>
+        <input id="ebMainUnits" type="number" inputmode="numeric" class="inp" value="${num(rec.mainUnits) || ''}" placeholder="Jaise: 1450">
+      </div>
+      <div class="fld">
+        <label>Bijli Board Bill Amount (₹)</label>
+        <input id="ebBoardBill" type="number" inputmode="numeric" class="inp" value="${num(rec.boardBill) || ''}" placeholder="Jaise: 11200">
+      </div>
+    </div>
+    <div class="fld">
+      <label>Note (Optional)</label>
+      <input id="ebNote" class="inp" value="${esc(rec.note || '')}" placeholder="Jaise: NBPDCL Bill Paid">
+    </div>
+  `, `
+    <button type="button" class="btn btn-soft" onclick="closeModal()">Cancel</button>
+    <button type="button" class="btn btn-primary" onclick="saveElecBoardModal()">💾 Save Karein</button>
+  `);
+}
+function saveElecBoardModal(){
+  if(!guardDoubleTap()) return;
+  if(!DB.elecMeta || typeof DB.elecMeta !== 'object') DB.elecMeta = {};
+  const tEl = document.getElementById('ebTargetBldg');
+  const bKey = (tEl && tEl.value) || UI.building || 'ALL';
+  const mainUnits = Math.max(0, num(document.getElementById('ebMainUnits').value));
+  const boardBill = Math.max(0, num(document.getElementById('ebBoardBill').value));
+  const note = (document.getElementById('ebNote').value || '').trim();
+  DB.elecMeta[elecMetaKey(bKey, UI.month)] = { mainUnits, boardBill, note, updatedAt: Date.now() };
+  // If user intentionally saves a Combined ALL board bill, clear stale per-building board entries for this month so Combined value displays cleanly
+  if(bKey === 'ALL'){
+    getAllBuildings().forEach(bn => { delete DB.elecMeta[elecMetaKey(bn, UI.month)]; });
+  }
+  saveDB(true, {reason: 'Bijli Board Bill Save'});
+  beep('save');
+  closeModal();
+  render();
+  toast('⚡ Main Bijli Board Bill save ho gaya!');
 }
 
 function calcTrustScore(room){
@@ -1358,16 +1576,27 @@ function defaultBldgForNew(){
   ensureValidActiveBuilding();
   return UI.building !== 'ALL' ? UI.building : (getAllBuildings()[0] || 'Building 1');
 }
+function syncProfileTabAfterBuildingSwitch(){
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
+  if(UI.tab === 'profile' && UI.building !== 'ALL'){
+    const pr = DB.rooms.find(x=>x.id===UI.profileRoomId);
+    if(!pr || String(pr.building||'').trim() !== UI.building){
+      UI.tab = 'rooms';
+    }
+  }
+}
 function selectBuilding(idx){
   const bldgs = ['ALL', ...getAllBuildings()];
   UI.building = bldgs[idx] || 'ALL';
   try{ localStorage.setItem('ghar_hisab_active_bldg', UI.building); }catch(e){}
+  syncProfileTabAfterBuildingSwitch();
   render();
 }
 function selectBuildingByName(name){
   UI.building = name || 'ALL';
   ensureValidActiveBuilding();
   try{ localStorage.setItem('ghar_hisab_active_bldg', UI.building); }catch(e){}
+  syncProfileTabAfterBuildingSwitch();
   render();
   window.scrollTo({top:0, behavior:'smooth'});
 }
@@ -1411,7 +1640,7 @@ function renderGlobalBuildingBar(){
   const bldgs = ['ALL', ...getAllBuildings()];
   bar.style.display = 'flex';
   bar.innerHTML = bldgs.map((b, i)=>{
-    const cnt = b === 'ALL' ? DB.rooms.length : DB.rooms.filter(r=>(r.building||'')===b).length;
+    const cnt = b === 'ALL' ? DB.rooms.length : DB.rooms.filter(r=>String(r.building||'').trim()===b).length;
     const lbl = b === 'ALL' ? `🏢 Sabhi (${cnt})` : `🏠 ${esc(b)} (${cnt})`;
     return `<button type="button" class="bldg-pill ${UI.building===b?'active':''}" onclick="selectBuilding(${i})">${lbl}</button>`;
   }).join('') + `<button type="button" class="bldg-pill bldg-pill-add" onclick="openQuickAddBuildingModal()">➕ Building</button>`;
@@ -1451,11 +1680,13 @@ function toggleQuick(feat){
   render();
 }
 function shiftMonth(delta){
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
   UI.month = shiftYM(UI.month, delta);
   applyAppearance();
   render();
 }
 function openTab(tab){
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
   if(typeof stopVoiceRec === 'function') stopVoiceRec(true);
   if(typeof stopVoicePlayback === 'function') stopVoicePlayback();
   UI.tab = tab;
@@ -1468,12 +1699,39 @@ function openTab(tab){
   window.scrollTo({top:0,behavior:'smooth'});
 }
 
+function openTenantProfile(roomId){
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r){ toast('Room nahi mila'); return; }
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
+  if(UI.tab !== 'profile') UI.prevTab = UI.tab;
+  UI.profileRoomId = roomId;
+  UI.tab = 'profile';
+  document.querySelectorAll('.bnav-btn').forEach(b=>{
+    b.classList.toggle('active', b.dataset.tab === 'rooms');
+  });
+  const sb = document.getElementById('btnSettings');
+  if(sb) sb.classList.remove('active');
+  render();
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+
+function closeTenantProfile(){
+  openTab(UI.prevTab && UI.prevTab !== 'profile' ? UI.prevTab : 'rooms');
+}
+
 /* ================== MAIN RENDERER ================== */
 function render(){
   applyAppearance();
   const main = document.getElementById('appMain');
   if(UI.tab === 'home') main.innerHTML = renderHome();
-  else if(UI.tab === 'rooms') main.innerHTML = renderRooms();
+  else if(UI.tab === 'rooms'){
+    main.innerHTML = renderRooms();
+    hydrateRoomCardAvatars();
+  }
+  else if(UI.tab === 'profile'){
+    main.innerHTML = renderTenantProfilePage();
+    hydrateProfilePageMedia(UI.profileRoomId);
+  }
   else if(UI.tab === 'bill') main.innerHTML = renderBillTab();
   else if(UI.tab === 'backup') main.innerHTML = renderBackupTab();
   else if(UI.tab === 'settings') main.innerHTML = renderSettingsTab();
@@ -1564,11 +1822,11 @@ function renderHome(){
   let bldgBreakdownCard = '';
   if(F('buildingTags') && UI.building === 'ALL' && allBldgs.length > 1 && DB.rooms.length > 0){
     const bRows = allBldgs.map((bName, bi)=>{
-      const bRooms = DB.rooms.filter(r=>(r.building||'')===bName);
+      const bRooms = DB.rooms.filter(r=>String(r.building||'').trim()===bName);
       const bIds = new Set(bRooms.map(r=>r.id));
       const bOcc = bRooms.filter(r=>!r.vacant);
-      let bPaid = 0, bDue = 0;
-      bOcc.forEach(r=>{ const s = calcRoomSummary(r, UI.month); bPaid += s.paidTotal; bDue += s.totalDue; });
+      let bPaid = 0, bDue = 0, bUnits = 0, bElecDue = 0;
+      bOcc.forEach(r=>{ const s = calcRoomSummary(r, UI.month); bPaid += s.paidTotal; bDue += s.totalDue; bUnits += s.units; bElecDue += s.elecDue; });
       DB.payments.forEach(p=>{ if(p.month===UI.month && p.archivedTenant && bIds.has(p.roomId)) bPaid += num(p.amount); });
       const bPct = (bPaid + bDue) > 0 ? Math.round((bPaid / (bPaid + bDue)) * 100) : 0;
       return `
@@ -1580,9 +1838,10 @@ function renderHome(){
             </div>
             <span class="badge ${bDue<=0 && bOcc.length>0 ? 'b-ok' : 'b-warn'}">${bPct}% Vasuli ➔</span>
           </div>
-          <div style="display:flex;justify-content:space-between;font-size:.8em;margin-top:5px">
+          <div style="display:flex;justify-content:space-between;font-size:.8em;margin-top:5px;flex-wrap:wrap;gap:4px">
             <span class="c-ok">💰 Vasuli: <b>${fmt(bPaid)}</b></span>
             <span class="${bDue>0?'c-danger':'c-ok'}">📌 Baki: <b>${fmt(bDue)}</b></span>
+            <span class="c-primary">⚡ <b>${bUnits}u</b>${bElecDue>0?` (Baki ${fmt(bElecDue)})`:''}</span>
           </div>
         </div>`;
     }).join('');
@@ -1648,6 +1907,35 @@ function renderHome(){
     </div>
 
     ${emptyHero}
+
+    ${scopedRooms.length > 0 ? (function(){
+      const es = calcElectricityStats(scopedRooms, UI.month);
+      return `
+      <div class="card" style="border-color:var(--accent)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <b>⚡ Bijli Alag Hisab (${monthName(UI.month)})</b>
+          <button type="button" class="btn btn-accent btn-xs" onclick="openBijliHisab()">Poora Hisab ➔</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px;text-align:center">
+          <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:7px 5px">
+            <div style="font-size:.71em;color:var(--muted);font-weight:700">Kul Units</div>
+            <div style="font-size:1.08em;font-weight:800;color:var(--accent)">${es.totalUnits} u</div>
+            <div style="font-size:.68em;color:var(--muted)">${es.readingDone}/${es.totalRooms} rooms</div>
+          </div>
+          <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:7px 5px">
+            <div style="font-size:.71em;color:var(--muted);font-weight:700">Kul Bijli Bill</div>
+            <div style="font-size:1.08em;font-weight:800;color:var(--primary)">${fmt(es.totalElecAmt)}</div>
+            <div style="font-size:.68em;color:var(--ok)">Paid: ${fmt(es.totalElecPaid)}</div>
+          </div>
+          <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:7px 5px">
+            <div style="font-size:.71em;color:var(--muted);font-weight:700">Bijli Baki</div>
+            <div style="font-size:1.08em;font-weight:800" class="${es.totalElecDue>0?'c-danger':'c-ok'}">${fmt(es.totalElecDue)}</div>
+            <div style="font-size:.68em;color:var(--muted)">${es.elecBakiCnt} rooms baki</div>
+          </div>
+        </div>
+      </div>`;
+    })() : ''}
+
     ${bldgBreakdownCard}
 
     <div class="card">
@@ -1713,7 +2001,7 @@ function buildFilteredRoomsHtml(){
 
 function renderRoomsListOnly(){
   const el = document.getElementById('roomsListBox');
-  if(el) el.innerHTML = buildFilteredRoomsHtml();
+  if(el){ el.innerHTML = buildFilteredRoomsHtml(); hydrateRoomCardAvatars(); }
 }
 
 function renderRooms(){
@@ -1752,6 +2040,8 @@ function renderRoomCard(r){
   const hasPh = isValidPhone(r.phone);
   const hasId = hasIdProof(r.id);
   const revealed = !!UI.revealedPhones[r.id];
+  const photoDocId = r.vacant ? '' : getTenantPhotoDocId(r);
+  const cachedPhoto = photoDocId && PHOTO_URL_CACHE[photoDocId];
   const stBadge = r.vacant ? '<span class="badge b-muted">Khali</span>'
     : (s.status==='Paid' ? '<span class="badge b-ok">Paid</span>' : '<span class="badge b-danger">Baki</span>');
 
@@ -1761,7 +2051,7 @@ function renderRoomCard(r){
     : `<button class="badge b-danger b-click" onclick="openKycReminderModal('PHONE','${r.id}')">📵 Phone Nahi Hai</button>`);
 
   const idHtml = r.vacant ? '' : (hasId
-    ? `<span class="badge b-ok">🪪 ID (${getRoomKyc(r.id).length})</span>`
+    ? `<button class="badge b-ok" onclick="openTenantProfile('${r.id}')">🪪 ID (${getRoomKyc(r.id).length})</button>`
     : `<button class="badge b-warn b-click" onclick="openRoomModal('${r.id}','kyc')">🪪 ID Proof Nahi Hai</button>`);
 
   const scoreHtml = r.vacant ? '' : `<button class="badge ${sc.cls}" onclick="openTenantGraphModal('${r.id}')">${sc.icon} ${sc.label} (${sc.score})</button>`;
@@ -1769,17 +2059,22 @@ function renderRoomCard(r){
   return `
   <div class="card room-card">
     <div class="room-top">
-      <div>
-        <div class="room-title">
-          <span>${esc(r.roomNo)} • ${r.vacant ? '<span style="color:var(--muted)">Khali Room</span>' : esc(r.name)}</span>
-          ${stBadge}
-        </div>
-        <div class="room-meta">
-          ${r.building ? `<span>🏢 ${esc(r.building)}${r.floor?' · '+esc(r.floor):''}</span>`:''}
-          ${r.barcode ? `<span class="badge b-muted">🏷️ ${esc(r.barcode)}</span>`:''}
-          ${scoreHtml}
-          ${phoneHtml}
-          ${idHtml}
+      <div style="display:flex;gap:10px;align-items:flex-start;min-width:0;flex:1">
+        ${!r.vacant ? `<div class="rm-avatar" ${photoDocId ? `data-avatar-doc="${esc(photoDocId)}"` : ''} onclick="openTenantProfile('${r.id}')" title="Poori Details Dekhein">${cachedPhoto ? `<img src="${cachedPhoto}" alt="Photo">` : esc(tenantInitials(r.name, r.roomNo))}</div>` : ''}
+        <div style="min-width:0;flex:1">
+          <div class="room-title" onclick="openTenantProfile('${r.id}')" style="cursor:pointer">
+            <span>${esc(r.roomNo)} • ${r.vacant ? '<span style="color:var(--muted)">Khali Room</span>' : esc(r.name)}</span>
+            ${stBadge}
+          </div>
+          <div class="room-meta">
+            ${r.building ? `<span>🏢 ${esc(r.building)}${r.floor?' · '+esc(r.floor):''}</span>`:''}
+            ${!r.vacant && r.moveIn ? `<span>📅 ${esc(formatDateIN(r.moveIn))}</span>`:''}
+            ${!r.vacant && num(r.deposit) > 0 ? `<span class="c-ok">💰 Adv: ${fmt(r.deposit)}</span>`:''}
+            ${r.barcode ? `<span class="badge b-muted">🏷️ ${esc(r.barcode)}</span>`:''}
+            ${scoreHtml}
+            ${phoneHtml}
+            ${idHtml}
+          </div>
         </div>
       </div>
       <div class="room-rent">${fmt(r.rent)}/m</div>
@@ -1796,18 +2091,517 @@ function renderRoomCard(r){
     </div>
     <div class="room-btns">
       <button class="btn btn-ok btn-sm" onclick="openPayModal('${r.id}')">₹ Paise Lein</button>
-      <button class="btn btn-primary btn-sm" onclick="openElecModal('${r.id}')">⚡ Bijli</button>
+      <button class="btn btn-primary btn-sm" onclick="openTenantProfile('${r.id}')">👤 Details</button>
+      <button class="btn btn-soft btn-sm" onclick="openElecModal('${r.id}')">⚡ Bijli</button>
       <button class="btn btn-soft btn-sm" onclick="openReceiptModal('${r.id}')">🧾 Receipt</button>
       <button class="btn btn-soft btn-sm adv-only" onclick="openTenantGraphModal('${r.id}')">📊 Graph</button>
       <button class="btn btn-warn btn-sm adv-only" onclick="openMoveOutModal('${r.id}')">🚪 Khali</button>
-      <button class="btn btn-accent btn-sm" onclick="openRoomModal('${r.id}')">Edit / KYC</button>
+      <button class="btn btn-accent btn-sm" onclick="openRoomModal('${r.id}')">✏️ Edit</button>
       <button class="btn btn-soft btn-sm" onclick="deleteRoom('${r.id}')" title="Trash mein bhejein">🗑️</button>
     </div>` : `
     <div class="room-btns">
       <button class="btn btn-primary btn-sm" onclick="openRoomModal('${r.id}')">➕ Naya Kirayedar Jodein</button>
+      <button class="btn btn-soft btn-sm" onclick="openTenantProfile('${r.id}')">👤 Room Details</button>
       <button class="btn btn-soft btn-sm" onclick="deleteRoom('${r.id}')">🗑️</button>
     </div>`}
   </div>`;
+}
+
+/* ================== TENANT FULL DETAILS / PROFILE PAGE (v4.6) ================== */
+let _profCamStream = null;
+let _profCamMode = 'photo'; // 'photo' | 'kyc'
+
+function closeProfileCamera(){
+  if(_profCamStream){
+    try{ _profCamStream.getTracks().forEach(t=>t.stop()); }catch(e){}
+    _profCamStream = null;
+  }
+  const box1 = document.getElementById('profPhotoCamBox');
+  if(box1) box1.style.display = 'none';
+  const box2 = document.getElementById('profKycCamBox');
+  if(box2) box2.style.display = 'none';
+}
+
+function renderTenantProfilePage(){
+  const r = DB.rooms.find(x=>x.id===UI.profileRoomId);
+  if(!r){
+    return `<div class="card empty-box">
+      <div style="font-size:2em">👤</div>
+      <div style="font-weight:800;margin-top:4px">Room / Kirayedar nahi mila</div>
+      <button type="button" class="btn btn-primary btn-sm" style="margin-top:10px" onclick="closeTenantProfile()">← Wapas Jayein</button>
+    </div>`;
+  }
+  const s = calcRoomSummary(r, UI.month);
+  const sc = calcTrustScore(r);
+  const kycDocs = getRoomKyc(r.id);
+  const hasPh = isValidPhone(r.phone);
+  const fullPh = hasPh ? cleanPhone(r.phone) : '';
+  const photoDocId = r.vacant ? '' : getTenantPhotoDocId(r);
+  const cachedPhoto = photoDocId && PHOTO_URL_CACHE[photoDocId];
+  const stayTxt = r.vacant ? 'Room Khali Hai' : calcStayDuration(r.moveIn);
+
+  // Full payment history across all months for this tenant
+  const allPays = DB.payments
+    .filter(p => p.roomId === r.id && !p.archivedTenant)
+    .slice()
+    .sort((a,b)=>String(b.date||b.month||'').localeCompare(String(a.date||a.month||'')));
+  const totalPaidAllTime = allPays.reduce((acc, p)=>acc + num(p.amount), 0);
+
+  return `
+    <div class="prof-topbar no-print">
+      <button type="button" class="btn btn-soft btn-sm" onclick="closeTenantProfile()">← Wapas</button>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="btn btn-accent btn-sm" onclick="openRoomModal('${r.id}')">✏️ Edit Details</button>
+        <button type="button" class="btn btn-soft btn-sm" onclick="window.print()">🖨️ Print</button>
+      </div>
+    </div>
+
+    <div class="card" style="border-color:var(--primary)">
+      <div class="prof-hero">
+        <div id="profHeroAvatar" class="prof-avatar" ${r.vacant ? `onclick="openRoomModal('${r.id}')"` : (photoDocId ? `onclick="viewKycDoc('${esc(photoDocId)}')"` : `onclick="pickFile('profPhotoFileInp')"`)} title="${r.vacant ? 'Naya Kirayedar Jodein' : 'Photo Dekhein / Badlein'}">
+          ${cachedPhoto ? `<img src="${cachedPhoto}" alt="Tenant Photo">` : (r.vacant ? '🚪' : esc(tenantInitials(r.name, r.roomNo)))}
+        </div>
+        <div style="min-width:0;flex:1">
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
+            <span style="font-size:1.18em;font-weight:800">${r.vacant ? 'Khali Room' : esc(r.name)}</span>
+            <span class="badge ${r.vacant ? 'b-muted' : (s.status==='Paid'?'b-ok':'b-danger')}">${r.vacant ? 'Khali' : s.status}</span>
+          </div>
+          <div style="font-size:.83em;color:var(--muted);margin-top:3px">
+            🚪 <b>${esc(r.roomNo)}</b> · 🏢 ${esc(r.building||'Building 1')}${r.floor ? ' · ' + esc(r.floor) : ''}
+          </div>
+          ${!r.vacant ? `
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">
+            <span class="badge b-ok">📅 Aaye: ${esc(formatDateIN(r.moveIn))}</span>
+            ${stayTxt ? `<span class="badge b-muted">⏳ ${esc(stayTxt)}</span>` : ''}
+            <button type="button" class="badge ${sc.cls}" onclick="openTenantGraphModal('${r.id}')">${sc.icon} Score ${sc.score}/100</button>
+          </div>` : ''}
+        </div>
+      </div>
+
+      ${!r.vacant ? `
+      <div class="no-print" style="display:flex;gap:6px;margin-top:11px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary btn-xs" onclick="toggleProfileCamera('photo')">📷 Photo Khinchein</button>
+        <button type="button" class="btn btn-soft btn-xs" onclick="pickFile('profPhotoFileInp')">🖼️ Gallery Photo</button>
+        <input id="profPhotoFileInp" type="file" accept="image/*" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0" onchange="handleProfilePhotoFile('${r.id}', this)">
+        ${photoDocId ? `<button type="button" class="btn btn-soft btn-xs" onclick="viewKycDoc('${esc(photoDocId)}')">👁️ Full Photo</button>` : ''}
+        ${r.photoId ? `<button type="button" class="btn btn-danger btn-xs" onclick="removeProfilePhoto('${r.id}')">🗑️ Photo Hatayein</button>` : ''}
+      </div>
+      <div id="profPhotoCamBox" class="no-print" style="display:none;margin-top:9px;background:#000;border-radius:11px;overflow:hidden">
+        <video id="profPhotoCamVid" autoplay playsinline muted style="width:100%;max-height:240px;object-fit:cover;display:block"></video>
+        <div style="display:flex;gap:7px;padding:7px;background:#0f172a">
+          <button type="button" class="btn btn-ok btn-sm" style="flex:1" onclick="captureProfileCamera('${r.id}','photo')">📸 Photo Save Karein</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="closeProfileCamera()">✕</button>
+        </div>
+      </div>` : `
+      <div class="no-print" style="margin-top:10px">
+        <button type="button" class="btn btn-primary btn-block btn-sm" onclick="openRoomModal('${r.id}')">➕ Naya Kirayedar Jodein</button>
+      </div>`}
+    </div>
+
+    ${!r.vacant ? `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+        <b>📞 Phone & Contact</b>
+        ${hasPh ? `<span class="badge b-ok">✅ Verified 10-Digit</span>` : `<span class="badge b-danger">📵 Phone Missing</span>`}
+      </div>
+      <div style="font-size:1.12em;font-weight:800;margin-bottom:8px">${hasPh ? '+91 ' + esc(fullPh) : '<span class="c-danger">Phone number save nahi hai</span>'}</div>
+      <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap">
+        ${hasPh ? `
+          <a href="tel:${esc(fullPh)}" class="btn btn-ok btn-sm" style="text-decoration:none;flex:1">📞 Call Karein</a>
+          <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="window.open('https://wa.me/91${esc(fullPh)}','_blank')">📲 WhatsApp</button>
+          <button type="button" class="btn btn-soft btn-sm" onclick="copyTextSafe('${esc(fullPh)}','📋 Phone copy ho gaya!')">📋 Copy</button>
+        ` : `
+          <button type="button" class="btn btn-warn btn-sm btn-block" onclick="openRoomModal('${r.id}')">➕ Phone Number Save Karein</button>
+        `}
+      </div>
+    </div>
+
+    <div class="card" style="border-color:var(--ok)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+        <b>📅 Aane Ki Tarikh & Advance Payment</b>
+        <button type="button" class="btn btn-soft btn-xs no-print" onclick="openAdvanceEditModal('${r.id}')">✏️ Advance Edit</button>
+      </div>
+      <div class="prof-kv"><span class="prof-kv-k">Kab Aaye (Move-in Tarikh)</span><span class="prof-kv-v">${esc(formatDateIN(r.moveIn))} ${stayTxt ? `<span style="color:var(--muted);font-weight:600">(${esc(stayTxt)})</span>` : ''}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Advance / Deposit Jama</span><span class="prof-kv-v c-ok" style="font-size:1.08em">${fmt(r.deposit)}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Advance Kis Tarikh Ko Diya</span><span class="prof-kv-v">${num(r.deposit) > 0 ? esc(formatDateIN(r.depositDate || r.moveIn)) + ' · ' + esc(r.depositMode || 'Cash') : 'Advance nahi liya (₹0)'}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Mahine Ka Kiraya</span><span class="prof-kv-v c-primary">${fmt(r.rent)} / mahina</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Bijli Rate & Shuru Meter</span><span class="prof-kv-v">₹${r.elecRate != null ? num(r.elecRate) : (DB.settings.elecRate != null ? num(DB.settings.elecRate) : 10)}/unit · Prev ${s.prev}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Kamre Me Kul Log</span><span class="prof-kv-v">👥 ${num(r.members)||1} log</span></div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+        <b>🪪 Personal & ID Proof Details</b>
+        <button type="button" class="btn btn-soft btn-xs no-print" onclick="openRoomModal('${r.id}')">✏️ Edit</button>
+      </div>
+      <div class="prof-kv"><span class="prof-kv-k">ID Proof Type</span><span class="prof-kv-v">${esc(r.idType || (kycDocs.length ? kycDocs[0].type : 'Not Added'))}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">ID Number / Ref</span><span class="prof-kv-v">${esc(r.idNumber || '-')}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Pita / Guardian Ka Naam</span><span class="prof-kv-v">${esc(r.fatherName || '-')}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Kaam / Padhai</span><span class="prof-kv-v">${esc(r.occupation || '-')}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Ghar Ka Pata (Address)</span><span class="prof-kv-v">${esc(r.address || '-')}</span></div>
+      ${r.barcode ? `<div class="prof-kv"><span class="prof-kv-k">Room Barcode</span><span class="prof-kv-v"><code>${esc(r.barcode)}</code></span></div>` : ''}
+      ${r.tenantNote ? `<div class="prof-kv"><span class="prof-kv-k">Special Note</span><span class="prof-kv-v">${esc(r.tenantNote)}</span></div>` : ''}
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <b>📎 ID Proof & Documents (${kycDocs.length})</b>
+        ${kycDocs.length ? '<span class="badge b-ok">✅ Saved</span>' : '<span class="badge b-warn">⚠️ ID Pending</span>'}
+      </div>
+      <div class="no-print" style="margin-bottom:9px">
+        <div class="fld" style="margin-bottom:7px">
+          <select id="profKycType" class="inp">
+            <option value="Aadhaar Front">ID Front (Aadhaar / Voter / DL)</option>
+            <option value="Aadhaar Back">ID Back</option>
+            <option value="Rent Agreement">Rent Agreement</option>
+            <option value="Tenant Photo">Tenant Photo</option>
+            <option value="Other ID">Other ID</option>
+          </select>
+        </div>
+        <div class="row2">
+          <button type="button" class="btn btn-primary btn-sm" onclick="toggleProfileCamera('kyc')">📷 Live Camera ID</button>
+          <button type="button" class="btn btn-accent btn-sm" onclick="pickFile('profKycFileInp')">📁 Gallery / PDF</button>
+          <input id="profKycFileInp" type="file" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0" onchange="handleProfileKycFile('${r.id}', this)">
+        </div>
+        <div id="profKycCamBox" style="display:none;margin-top:8px;background:#000;border-radius:11px;overflow:hidden">
+          <video id="profKycCamVid" autoplay playsinline muted style="width:100%;max-height:230px;object-fit:cover;display:block"></video>
+          <div style="display:flex;gap:7px;padding:7px;background:#0f172a">
+            <button type="button" class="btn btn-ok btn-sm" style="flex:1" onclick="captureProfileCamera('${r.id}','kyc')">📸 ID Save Karein</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="closeProfileCamera()">✕</button>
+          </div>
+        </div>
+      </div>
+      <div id="profKycListBox" class="kyc-grid">
+        ${renderProfileKycGridHtml(r.id)}
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px">
+        <b>💰 Is Mahine Ka Hisab (${monthName(UI.month)})</b>
+        <span class="badge ${s.totalDue>0?'b-danger':'b-ok'}">${s.totalDue>0 ? 'Baki: ' + fmt(s.totalDue) : '✅ Paid'}</span>
+      </div>
+      <div class="prof-kv"><span class="prof-kv-k">Kiraya</span><span class="prof-kv-v">${fmt(s.rent)}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Bijli (${s.prev} → ${s.curr} = ${s.units}u)</span><span class="prof-kv-v">${fmt(s.elecAmt)}</span></div>
+      ${s.extra+s.fine>0 ? `<div class="prof-kv"><span class="prof-kv-k">Extra / Fine</span><span class="prof-kv-v">${fmt(s.extra+s.fine)}</span></div>` : ''}
+      ${s.openingDue>0 ? `<div class="prof-kv"><span class="prof-kv-k c-warn">Pichla Baki</span><span class="prof-kv-v c-warn">${fmt(s.openingDue)}</span></div>` : ''}
+      <div class="prof-kv"><span class="prof-kv-k c-ok">Is Mahine Jama (Paid)</span><span class="prof-kv-v c-ok">${fmt(s.paidTotal)}</span></div>
+      <div class="prof-kv"><span class="prof-kv-k">Kul Baki (Due)</span><span class="prof-kv-v ${s.totalDue>0?'c-danger':'c-ok'}" style="font-size:1.08em">${fmt(s.totalDue)}</span></div>
+      <div class="no-print row2" style="margin-top:10px">
+        <button type="button" class="btn btn-ok btn-sm" onclick="openPayModal('${r.id}')">₹ Paise Lein</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="openElecModal('${r.id}')">⚡ Bijli Reading</button>
+        <button type="button" class="btn btn-soft btn-sm" onclick="openReceiptModal('${r.id}')">🧾 Receipt</button>
+        <button type="button" class="btn btn-warn btn-sm" onclick="openMoveOutModal('${r.id}')">🚪 Room Khali Karein</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <b>🧾 Poori Payment History (${allPays.length})</b>
+        <span class="badge b-ok">Kul Jama: ${fmt(totalPaidAllTime)}</span>
+      </div>
+      ${allPays.length ? `
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th>Tarikh</th><th>Mahina</th><th>Jama</th><th>Mode</th><th>Note</th></tr></thead>
+          <tbody>
+            ${allPays.map(p=>`<tr>
+              <td>${esc(formatDateIN(p.date))}</td>
+              <td>${esc(monthName(p.month))}</td>
+              <td class="c-ok"><b>${fmt(p.amount)}</b></td>
+              <td>${esc(p.mode||'Cash')}</td>
+              <td>${esc(p.note||'-')}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>` : '<div style="font-size:.82em;color:var(--muted);text-align:center;padding:10px">Abhi koi payment entry nahi hui hai.</div>'}
+    </div>` : ''}
+  `;
+}
+
+function renderProfileKycGridHtml(roomId){
+  const list = getRoomKyc(roomId);
+  if(!list.length) return `<div style="grid-column:1/-1;font-size:.8em;color:var(--muted);text-align:center;padding:10px">Abhi koi ID Proof upload nahi hai. Upar se Camera ya Gallery se upload karein.</div>`;
+  return list.map(doc=>`
+    <div class="kyc-item">
+      <div id="pkthumb_${doc.id}" class="kyc-thumb" style="display:flex;align-items:center;justify-content:center;font-weight:800;color:var(--muted)">${doc.mime&&doc.mime.includes('pdf')?'📄 PDF':'🖼️'}</div>
+      <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(doc.type)}</div>
+      <div style="font-size:.72em;color:var(--muted)">${esc(formatDateIN(doc.date))}</div>
+      <div class="no-print" style="display:flex;gap:5px;margin-top:5px">
+        <button type="button" class="btn btn-soft btn-xs" style="flex:1" onclick="viewKycDoc('${doc.id}')">👁️ View</button>
+        <button type="button" class="btn btn-danger btn-xs" onclick="deleteProfileKycDoc('${roomId}','${doc.id}')">🗑️</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function hydrateProfilePageMedia(roomId){
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r) return;
+  const photoDocId = r.vacant ? '' : getTenantPhotoDocId(r);
+  if(photoDocId){
+    let url = PHOTO_URL_CACHE[photoDocId];
+    if(!url){
+      const rec = await idbGet(photoDocId);
+      if(rec && rec.dataUrl){ url = rec.dataUrl; PHOTO_URL_CACHE[photoDocId] = url; }
+    }
+    const av = document.getElementById('profHeroAvatar');
+    if(url && av) av.innerHTML = `<img src="${url}" alt="Tenant Photo">`;
+  }
+  const list = getRoomKyc(roomId);
+  for(const doc of list){
+    if(String(doc.mime||'').includes('pdf')) continue;
+    let url = PHOTO_URL_CACHE[doc.id];
+    if(!url){
+      const rec = await idbGet(doc.id);
+      if(rec && rec.dataUrl){ url = rec.dataUrl; PHOTO_URL_CACHE[doc.id] = url; }
+    }
+    const box = document.getElementById('pkthumb_' + doc.id);
+    if(url && box){
+      box.outerHTML = `<img id="pkthumb_${doc.id}" src="${url}" class="kyc-thumb" onclick="viewKycDoc('${doc.id}')">`;
+    }
+  }
+}
+
+async function toggleProfileCamera(mode){
+  const boxId = mode === 'photo' ? 'profPhotoCamBox' : 'profKycCamBox';
+  const vidId = mode === 'photo' ? 'profPhotoCamVid' : 'profKycCamVid';
+  const box = document.getElementById(boxId);
+  const vid = document.getElementById(vidId);
+  if(!box || !vid) return;
+  if(box.style.display !== 'none'){ closeProfileCamera(); return; }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    toast('⚠️ Live camera HTTPS par chalta hai — 📁 Gallery use karein');
+    return;
+  }
+  closeProfileCamera();
+  closeScannerStream();
+  try{
+    const facing = mode === 'photo' ? {ideal:'environment'} : {ideal:'environment'};
+    const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:facing, width:{ideal:1280}, height:{ideal:720}}});
+    _profCamStream = stream;
+    _profCamMode = mode;
+    vid.srcObject = stream;
+    await vid.play();
+    box.style.display = 'block';
+  }catch(e){
+    closeProfileCamera();
+    toast('⚠️ Camera permission Allow karein ya 📁 Gallery chunein');
+  }
+}
+
+async function captureProfileCamera(roomId, mode){
+  const vid = document.getElementById(mode === 'photo' ? 'profPhotoCamVid' : 'profKycCamVid');
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r || !vid || !vid.videoWidth){ toast('Camera abhi ready nahi hai'); return; }
+  try{
+    let w = vid.videoWidth, h = vid.videoHeight;
+    const maxSide = mode === 'photo' ? 600 : 900;
+    if(w > maxSide || h > maxSide){
+      const ratio = Math.min(maxSide / w, maxSide / h);
+      w = Math.round(w * ratio); h = Math.round(h * ratio);
+    }
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(vid, 0, 0, w, h);
+    const dataUrl = c.toDataURL('image/jpeg', mode === 'photo' ? 0.72 : 0.68);
+    const finalSize = Math.round(dataUrl.length * 0.75);
+    closeProfileCamera();
+
+    if(mode === 'photo'){
+      await saveTenantPhotoData(r.id, dataUrl, `Photo_${r.roomNo}_${todayISO()}.jpg`, finalSize);
+    } else {
+      const typeEl = document.getElementById('profKycType');
+      const type = (typeEl && typeEl.value) || 'ID Proof';
+      const id = uid('kyc');
+      const fname = type.replace(/\s+/g,'_') + '_' + todayISO() + '.jpg';
+      await idbPut({id, dataUrl, mime:'image/jpeg', name:fname});
+      PHOTO_URL_CACHE[id] = dataUrl;
+      DB.kycMeta[r.id] = DB.kycMeta[r.id] || [];
+      DB.kycMeta[r.id].push({id, type, name:fname, mime:'image/jpeg', size:finalSize, date:todayISO()});
+      r.updatedAt = Date.now();
+      saveDB(true, {reason:'Profile KYC Add'});
+      beep('save');
+      render();
+      toast(`✅ ID Proof save ho gaya (${Math.max(1, Math.round(finalSize/1024))} KB)!`);
+    }
+  }catch(err){
+    toast('❌ Photo save nahi hui: ' + (err && err.message ? err.message : 'Retry'));
+  }
+}
+
+async function saveTenantPhotoData(roomId, dataUrl, fname, finalSize){
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r) return;
+  const oldId = r.photoId;
+  const id = uid('pho');
+  await idbPut({id, dataUrl, mime:'image/jpeg', name:fname});
+  PHOTO_URL_CACHE[id] = dataUrl;
+  r.photoId = id;
+  r.updatedAt = Date.now();
+  saveDB(true, {reason:`Photo ${r.roomNo}`});
+  if(oldId && oldId !== id){
+    delete PHOTO_URL_CACHE[oldId];
+    markDeletedId(oldId);
+    idbDel(oldId).catch(()=>{});
+  }
+  beep('save');
+  render();
+  toast(`✅ Kirayedar ki photo save ho gayi (${Math.max(1, Math.round(finalSize/1024))} KB)!`);
+}
+
+async function handleProfilePhotoFile(roomId, inp){
+  const file = inp.files && inp.files[0];
+  if(!file) return;
+  try{
+    toast('⏳ Photo optimize & save ho rahi hai...');
+    let dataUrl = '', finalSize = file.size || 0;
+    try{
+      let comp = await compressKycImage(file, 600, 0.72);
+      if(comp.dataUrl.length > 700000) comp = await compressKycImage(file, 480, 0.58);
+      dataUrl = comp.dataUrl; finalSize = comp.size;
+    }catch(ce){
+      if(file.size > 650 * 1024){
+        toast('⚠️ Photo compress nahi hui — chhoti JPG/PNG photo chunein');
+        inp.value = ''; return;
+      }
+      dataUrl = await readFileAsDataURL(file);
+    }
+    if(dataUrl.length > 900000){
+      toast('⚠️ Photo cloud limit (900 KB) se badi hai — dusri photo lein');
+      inp.value = ''; return;
+    }
+    if(roomId === 'MODAL'){
+      // Clean up any previous unsaved pending upload in this modal session
+      if(window._pendingPhotoIsNew && window._pendingPhotoId){
+        delete PHOTO_URL_CACHE[window._pendingPhotoId];
+        idbDel(window._pendingPhotoId).catch(()=>{});
+      }
+      const id = uid('pho');
+      await idbPut({id, dataUrl, mime:'image/jpeg', name:file.name||'tenant_photo.jpg'});
+      PHOTO_URL_CACHE[id] = dataUrl;
+      window._pendingPhotoId = id;
+      window._pendingPhotoIsNew = true;
+      const prev = document.getElementById('rmPhotoPreview');
+      if(prev) prev.innerHTML = `<img src="${dataUrl}" alt="Photo">`;
+      beep('save');
+      toast(`✅ Photo ready (${Math.max(1, Math.round(finalSize/1024))} KB) — Save Room dabayein!`);
+    } else {
+      await saveTenantPhotoData(roomId, dataUrl, file.name || 'tenant_photo.jpg', finalSize);
+    }
+  }catch(e){
+    toast('⚠️ Photo save nahi hui — dusri photo chunein');
+  }finally{
+    inp.value = '';
+  }
+}
+
+async function removeProfilePhoto(roomId){
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r || !r.photoId) return;
+  if(!confirm('Kya kirayedar ki profile photo hatani hai?')) return;
+  const oldId = r.photoId;
+  r.photoId = '';
+  r.updatedAt = Date.now();
+  markDeletedId(oldId);
+  delete PHOTO_URL_CACHE[oldId];
+  await idbDel(oldId);
+  saveDB(true, {reason:`Photo Remove ${r.roomNo}`});
+  render();
+  toast('🗑️ Profile photo hata di gayi');
+}
+
+async function handleProfileKycFile(roomId, inp){
+  const file = inp.files && inp.files[0];
+  if(!file) return;
+  const typeEl = document.getElementById('profKycType');
+  const type = (typeEl && typeEl.value) || 'ID Proof';
+  try{
+    toast('⏳ ID Proof optimize & save ho raha hai...');
+    let dataUrl = '', mime = file.type || 'image/jpeg', finalSize = file.size || 0;
+    const isImg = /^image\//i.test(file.type) || /\.(jpg|jpeg|png|webp|heic)$/i.test(file.name||'');
+    if(isImg){
+      try{
+        let comp = await compressKycImage(file, 900, 0.68);
+        if(comp.dataUrl.length > 860000) comp = await compressKycImage(file, 800, 0.60);
+        if(comp.dataUrl.length > 860000) comp = await compressKycImage(file, 600, 0.50);
+        dataUrl = comp.dataUrl; mime = comp.mime; finalSize = comp.size;
+      }catch(ce){
+        if(file.size > 650 * 1024){ toast('⚠️ Photo compress nahi hui — chhoti JPG/PNG chunein'); inp.value=''; return; }
+        dataUrl = await readFileAsDataURL(file);
+      }
+    } else {
+      if(file.size > 650 * 1024){ toast('⚠️ PDF 650 KB se chhoti honi chahiye'); inp.value=''; return; }
+      dataUrl = await readFileAsDataURL(file);
+    }
+    if(dataUrl.length > 900000){ toast('⚠️ File 900 KB se badi hai'); inp.value=''; return; }
+    const id = uid('kyc');
+    await idbPut({id, dataUrl, mime, name:file.name});
+    if(isImg) PHOTO_URL_CACHE[id] = dataUrl;
+    DB.kycMeta[roomId] = DB.kycMeta[roomId] || [];
+    DB.kycMeta[roomId].push({id, type, name:file.name, mime, size:finalSize, date:todayISO()});
+    const r = DB.rooms.find(x=>x.id===roomId);
+    if(r) r.updatedAt = Date.now();
+    saveDB(true, {reason:'Profile KYC Upload'});
+    beep('save');
+    render();
+    toast(`✅ ID Proof save ho gaya (${Math.max(1, Math.round(finalSize/1024))} KB)!`);
+  }catch(err){
+    toast('❌ ID Proof save nahi hua');
+  }finally{
+    inp.value = '';
+  }
+}
+
+async function deleteProfileKycDoc(roomId, docId){
+  if(!confirm('Kya yeh ID Proof delete karein?')) return;
+  await idbDel(docId);
+  markDeletedId(docId);
+  delete PHOTO_URL_CACHE[docId];
+  DB.kycMeta[roomId] = getRoomKyc(roomId).filter(x=>x.id!==docId);
+  saveDB(true, {reason:'Profile KYC Delete'});
+  render();
+  toast('🗑️ ID Proof hataya gaya');
+}
+
+function openAdvanceEditModal(roomId){
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r) return;
+  showModal(`💰 Advance / Deposit Details — ${esc(r.roomNo)}`, `
+    <div style="font-size:.82em;color:var(--muted);margin-bottom:10px">
+      Kirayedar <b>${esc(r.name)}</b> ne kab aur kitna advance / security jama kiya tha, yahan update karein:
+    </div>
+    <div class="fld"><label>Advance / Deposit Amount (₹)</label><input id="advAmt" type="number" inputmode="numeric" class="inp" style="font-size:1.15em;font-weight:800" value="${num(r.deposit)}"></div>
+    <div class="row2">
+      <div class="fld"><label>Advance Kis Tarikh Ko Diya</label><input id="advDate" type="date" class="inp" value="${esc(r.depositDate || r.moveIn || todayISO())}"></div>
+      <div class="fld"><label>Mode</label>
+        <select id="advMode" class="inp">
+          ${['Cash','UPI','Bank'].map(m=>`<option value="${m}" ${(r.depositMode||'Cash')===m?'selected':''}>${m}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+    <div class="fld"><label>Aane Ki Tarikh (Move-in Date)</label><input id="advMoveIn" type="date" class="inp" value="${esc(r.moveIn || todayISO())}" ${!F('editableMoveIn') ? 'disabled' : ''}></div>
+  `, `
+    <button type="button" class="btn btn-soft" onclick="closeModal()">Cancel</button>
+    <button type="button" class="btn btn-ok" onclick="saveAdvanceEditModal('${r.id}')">💾 Save Karein</button>
+  `);
+}
+
+function saveAdvanceEditModal(roomId){
+  if(!guardDoubleTap()) return;
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r) return;
+  r.deposit = Math.max(0, num(document.getElementById('advAmt').value));
+  r.depositDate = document.getElementById('advDate').value || r.moveIn || todayISO();
+  r.depositMode = document.getElementById('advMode').value || 'Cash';
+  const mi = document.getElementById('advMoveIn').value;
+  if(F('editableMoveIn') && mi) r.moveIn = mi;
+  r.updatedAt = Date.now();
+  saveDB(true, {reason:`Advance Update ${r.roomNo}`});
+  beep('save');
+  closeModal();
+  render();
+  toast('✅ Advance & Move-in details save ho gayi!');
 }
 
 function toggleReveal(roomId){
@@ -1817,25 +2611,222 @@ function toggleReveal(roomId){
 
 /* ================== BILL, GRAPHS & REPORT TAB ================== */
 function openAllGraphs(){
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
   UI.tab = 'bill';
   UI.billSub = 'graphs';
   document.querySelectorAll('.bnav-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab==='bill'));
   render();
 }
+function openBijliHisab(){
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
+  UI.tab = 'bill';
+  UI.billSub = 'bijli';
+  document.querySelectorAll('.bnav-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab==='bill'));
+  render();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
 
 function renderBillTab(){
   return `
     <div class="sub-tabs">
+      <button class="sub-tab ${UI.billSub==='bijli'?'active':''}" onclick="UI.billSub='bijli';render()">⚡ Bijli</button>
       <button class="sub-tab ${UI.billSub==='payments'?'active':''}" onclick="UI.billSub='payments';render()">💳 Payments</button>
       <button class="sub-tab ${UI.billSub==='graphs'?'active':''}" onclick="UI.billSub='graphs';render()">📊 Graphs</button>
       <button class="sub-tab ${UI.billSub==='report'?'active':''}" onclick="UI.billSub='report';render()">📋 Hisab</button>
       <button class="sub-tab ${UI.billSub==='reminders'?'active':''}" onclick="UI.billSub='reminders';render()">🔔 Remind</button>
     </div>
-    ${UI.billSub==='payments' ? renderPaymentsSub()
+    ${UI.billSub==='bijli' ? renderBijliSub()
+      : UI.billSub==='payments' ? renderPaymentsSub()
       : UI.billSub==='graphs' ? renderGraphsSub()
       : UI.billSub==='report' ? renderReportSub()
       : renderRemindersSub()}
   `;
+}
+
+function renderBijliSub(){
+  const scoped = getScopedRooms();
+  const es = calcElectricityStats(scoped, UI.month);
+  const board = getElecBoardRecord(UI.building, UI.month);
+  const allBldgs = getAllBuildings();
+
+  // Filter room rows
+  const filtered = es.rows.filter(({r, s, hasSavedRec}) => {
+    if(UI.elecFilter === 'BAKI') return s.elecDue > 0;
+    if(UI.elecFilter === 'PAID') return s.elecAmt > 0 && s.elecDue <= 0;
+    if(UI.elecFilter === 'NOREAD') return !r.vacant && !hasSavedRec && s.units === 0;
+    return true;
+  });
+
+  // Main Meter vs Sub-Meter comparison block
+  let boardHtml = '';
+  if(board.mainUnits > 0 || board.boardBill > 0){
+    const diffUnits = board.mainUnits > 0 ? (board.mainUnits - es.totalUnits) : null;
+    const profitLoss = board.boardBill > 0 ? (es.totalElecAmt - board.boardBill) : null;
+    boardHtml = `
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px;font-size:.82em">
+        <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:8px">
+          <div style="color:var(--muted);font-size:.86em">Main Meter vs Rooms</div>
+          <div>Main: <b>${board.mainUnits} u</b> · Rooms: <b>${es.totalUnits} u</b></div>
+          ${diffUnits != null ? `<div style="margin-top:2px" class="${diffUnits>0?'c-warn':'c-ok'}">Common / Loss: <b>${diffUnits >= 0 ? diffUnits : 0} u</b></div>` : ''}
+        </div>
+        <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:8px">
+          <div style="color:var(--muted);font-size:.86em">Board Bill vs Room Bill</div>
+          <div>Board: <b>${fmt(board.boardBill)}</b> · Rooms: <b>${fmt(es.totalElecAmt)}</b></div>
+          ${profitLoss != null ? `<div style="margin-top:2px" class="${profitLoss>=0?'c-ok':'c-danger'}">${profitLoss>=0 ? 'Fayda / Surplus' : 'Nuksan / Short'}: <b>${profitLoss>=0?'+':''}${fmt(profitLoss)}</b></div>` : ''}
+        </div>
+      </div>
+      ${board.note ? `<div style="font-size:.76em;color:var(--muted);margin-top:5px">📝 ${esc(board.note)}</div>` : ''}`;
+  } else {
+    boardHtml = `<div style="font-size:.78em;color:var(--muted);margin-top:4px">Bijli Vibhag ka Main Meter Units aur Board Bill daalein taaki <b>Common/Motor Units</b> aur <b>Fayda-Nuksan</b> ka hisab apne aap dikhe.</div>`;
+  }
+
+  // Building-wise Electricity breakdown when viewing ALL buildings
+  let bldgElecCard = '';
+  if(F('buildingTags') && UI.building === 'ALL' && allBldgs.length > 1 && DB.rooms.length > 0){
+    const bLines = allBldgs.map((bn, bi) => {
+      const bs = calcElectricityStats(DB.rooms.filter(r => String(r.building||'').trim() === bn), UI.month);
+      return `
+        <div onclick="selectBuilding(${bi+1})" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;margin-bottom:6px;background:var(--surface2);font-size:.83em">
+          <div>
+            <b>🏠 ${esc(bn)}</b>
+            <div style="font-size:.86em;color:var(--muted)">⚡ <b>${bs.totalUnits} Units</b> · Reading: ${bs.readingDone}/${bs.totalRooms}</div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-weight:800;color:var(--primary)">${fmt(bs.totalElecAmt)}</div>
+            <div style="font-size:.85em" class="${bs.totalElecDue>0?'c-danger':'c-ok'}">${bs.totalElecDue>0 ? 'Baki: ' + fmt(bs.totalElecDue) : '✅ Paid'}</div>
+          </div>
+        </div>`;
+    }).join('');
+    bldgElecCard = `
+      <div class="card">
+        <div style="font-weight:800;margin-bottom:7px">🏢 Building-Wise Bijli Units & Baki</div>
+        ${bLines}
+      </div>`;
+  }
+
+  return `
+    <div class="stat-grid">
+      <div class="stat-box">
+        <div class="stat-lbl">⚡ Kul Units (${monthName(UI.month)})</div>
+        <div class="stat-val" style="color:var(--accent)">${es.totalUnits} Units</div>
+        <div style="font-size:.74em;color:var(--muted)">Reading: ${es.readingDone}/${es.totalRooms} rooms</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">🧾 Kul Bijli Bill</div>
+        <div class="stat-val c-primary">${fmt(es.totalElecAmt)}</div>
+        <div style="font-size:.74em;color:var(--muted)">Default: ₹${DB.settings.elecRate != null ? num(DB.settings.elecRate) : 10}/unit</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">✅ Bijli Jama (Paid)</div>
+        <div class="stat-val c-ok">${fmt(es.totalElecPaid)}</div>
+        <div style="font-size:.74em;color:var(--muted)">${es.elecPaidCnt} rooms paid (${es.elecPct}%)</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">📌 Bijli Paise Baki</div>
+        <div class="stat-val ${es.totalElecDue>0?'c-danger':'c-ok'}">${fmt(es.totalElecDue)}</div>
+        <div style="font-size:.74em;color:var(--muted)">${es.elecBakiCnt} rooms baki</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
+        <b style="font-size:.88em">⚡ ${esc(activeBldgTag())} · Bijli Vasuli: ${es.elecPct}%</b>
+        <span style="font-size:.76em;color:var(--muted)">${es.readingPending > 0 ? `⏳ ${es.readingPending} reading baki` : '✅ Sabhi reading done'}</span>
+      </div>
+      <div class="health-bar" style="margin-bottom:10px">
+        <div style="width:${es.elecPct}%;background:var(--ok)"></div>
+      </div>
+      <div class="row3">
+        <button type="button" class="btn btn-primary btn-sm" onclick="openBulkMeterModal()">⚡ Bulk Meter</button>
+        <button type="button" class="btn btn-ok btn-sm" onclick="exportBijliCSV()">⬇️ Bijli CSV</button>
+        <button type="button" class="btn btn-soft btn-sm no-print" onclick="window.print()">🖨️ Print</button>
+      </div>
+    </div>
+
+    <div class="card" style="border-color:var(--accent)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <b style="font-size:.9em">🏭 Main Meter vs Sub-Meter Hisab</b>
+        <button type="button" class="btn btn-accent btn-xs" onclick="openElecBoardModal()">${(board.mainUnits||board.boardBill) ? '✏️ Edit Board Bill' : '➕ Board Bill Daalein'}</button>
+      </div>
+      ${boardHtml}
+    </div>
+
+    ${bldgElecCard}
+
+    <div class="chip-row">
+      <button class="chip ${UI.elecFilter==='ALL'?'active':''}" onclick="UI.elecFilter='ALL';render()">Sabhi (${es.rows.length})</button>
+      <button class="chip ${UI.elecFilter==='BAKI'?'active':''}" onclick="UI.elecFilter='BAKI';render()">🔴 Bijli Baki (${es.elecBakiCnt})</button>
+      <button class="chip ${UI.elecFilter==='PAID'?'active':''}" onclick="UI.elecFilter='PAID';render()">🟢 Bijli Paid (${es.elecPaidCnt})</button>
+      <button class="chip ${UI.elecFilter==='NOREAD'?'active':''}" onclick="UI.elecFilter='NOREAD';render()">⏳ Reading Baki (${es.readingPending})</button>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:800;font-size:.9em;margin-bottom:8px">📋 Room-Wise Bijli Kharcha (${filtered.length})</div>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Room</th>
+              <th>Meter (Purani→Nayi)</th>
+              <th>Units</th>
+              <th>Bijli Bill</th>
+              <th>Paid</th>
+              <th>Baki</th>
+              <th class="no-print">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered.map(({r, s}) => `
+              <tr>
+                <td>
+                  <b>${esc(r.roomNo)}</b>${UI.building==='ALL' && r.building ? ` <span style="font-size:.82em;color:var(--muted)">(${esc(r.building)})</span>` : ''}
+                  <div style="font-size:.84em;color:var(--muted)">${esc(r.vacant ? 'Khali' : r.name)}</div>
+                </td>
+                <td>${s.prev} → <b>${s.curr}</b></td>
+                <td><b style="color:var(--accent)">${s.units} u</b><div style="font-size:.8em;color:var(--muted)">₹${s.rate}/u</div></td>
+                <td><b>${fmt(s.elecAmt)}</b></td>
+                <td class="c-ok"><b>${fmt(s.elecPaid)}</b></td>
+                <td class="${s.elecDue>0?'c-danger':'c-ok'}"><b>${fmt(s.elecDue)}</b></td>
+                <td class="no-print">
+                  <div style="display:flex;gap:4px">
+                    <button type="button" class="btn btn-primary btn-xs" onclick="openElecModal('${r.id}')">⚡</button>
+                    ${!r.vacant ? `<button type="button" class="btn btn-ok btn-xs" onclick="openPayModal('${r.id}')">₹</button>` : ''}
+                  </div>
+                </td>
+              </tr>
+            `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px">Is filter mein koi room nahi hai</td></tr>'}
+          </tbody>
+          ${filtered.length ? `
+          <tfoot>
+            <tr style="background:var(--surface2);font-weight:800">
+              <td colspan="2">KUL TOTAL (${filtered.length} Rooms)</td>
+              <td style="color:var(--accent)">${filtered.reduce((a,x)=>a+x.s.units,0)} u</td>
+              <td>${fmt(filtered.reduce((a,x)=>a+x.s.elecAmt,0))}</td>
+              <td class="c-ok">${fmt(filtered.reduce((a,x)=>a+x.s.elecPaid,0))}</td>
+              <td class="${filtered.reduce((a,x)=>a+x.s.elecDue,0)>0?'c-danger':'c-ok'}">${fmt(filtered.reduce((a,x)=>a+x.s.elecDue,0))}</td>
+              <td class="no-print"></td>
+            </tr>
+          </tfoot>` : ''}
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function exportBijliCSV(){
+  const es = calcElectricityStats(getScopedRooms(), UI.month);
+  const hdr = ['RoomNo','Building','TenantName','Month','PrevMeter','CurrMeter','Units','RatePerUnit','BijliBill','BijliPaid','BijliBaki','Status'];
+  const rows = es.rows.map(({r, s}) => [
+    r.roomNo, r.building||'', r.vacant?'Khali':r.name, UI.month,
+    s.prev, s.curr, s.units, s.rate, s.elecAmt, s.elecPaid, s.elecDue,
+    s.elecAmt === 0 ? 'NoReading' : (s.elecDue <= 0 ? 'Paid' : 'Baki')
+  ].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(','));
+  rows.push(['TOTAL', activeBldgTag(), '', UI.month, '', '', es.totalUnits, '', es.totalElecAmt, es.totalElecPaid, es.totalElecDue, `${es.elecPct}%`]
+    .map(v=>`"${String(v).replace(/"/g,'""')}"`).join(','));
+  const csv = '\uFEFF' + hdr.join(',') + '\n' + rows.join('\n');
+  const safeB = UI.building === 'ALL' ? 'AllBuildings' : String(UI.building).replace(/[^a-zA-Z0-9_-]/g, '_');
+  triggerDownload(`GharHisab_BijliHisab_${safeB}_${UI.month}.csv`, csv, 'text/csv;charset=utf-8');
+  toast(`⚡ ${activeBldgTag()} Bijli Hisab CSV download ho gaya!`);
 }
 
 function renderPaymentsSub(){
@@ -2018,8 +3009,8 @@ function renderBackupTab(){
   return `
     <div class="sub-tabs">
       <button class="sub-tab ${UI.backupSub==='backup'?'active':''}" onclick="UI.backupSub='backup';render()">💾 Backup</button>
-      <button class="sub-tab ${UI.backupSub==='archive'?'active':''}" onclick="UI.backupSub='archive';render()">📦 Archive (${(UI.building==='ALL'?DB.archive:DB.archive.filter(a=>(a.building||'')===UI.building)).length})</button>
-      <button class="sub-tab ${UI.backupSub==='trash'?'active':''}" onclick="UI.backupSub='trash';render()">🗑️ Trash (${(UI.building==='ALL'?DB.trash:DB.trash.filter(t=>(t.building||'')===UI.building)).length})</button>
+      <button class="sub-tab ${UI.backupSub==='archive'?'active':''}" onclick="UI.backupSub='archive';render()">📦 Archive (${(UI.building==='ALL'?DB.archive:DB.archive.filter(a=>String(a.building||'').trim()===UI.building)).length})</button>
+      <button class="sub-tab ${UI.backupSub==='trash'?'active':''}" onclick="UI.backupSub='trash';render()">🗑️ Trash (${(UI.building==='ALL'?DB.trash:DB.trash.filter(t=>String(t.building||'').trim()===UI.building)).length})</button>
     </div>
     ${UI.backupSub==='backup' ? `
       ${typeof renderCloudCardHtml === 'function' ? renderCloudCardHtml() : ''}
@@ -2048,21 +3039,21 @@ function renderBackupTab(){
         <button class="btn btn-danger btn-block" onclick="resetAllDataZero()">🗑️ Saara Data Zero Karein (Full Reset)</button>
       </div>
     ` : UI.backupSub==='archive' ? `
-      ${(UI.building==='ALL'?DB.archive:DB.archive.filter(a=>(a.building||'')===UI.building)).length ? (UI.building==='ALL'?DB.archive:DB.archive.filter(a=>(a.building||'')===UI.building)).slice().reverse().map(a=>`
+      ${(UI.building==='ALL'?DB.archive:DB.archive.filter(a=>String(a.building||'').trim()===UI.building)).length ? (UI.building==='ALL'?DB.archive:DB.archive.filter(a=>String(a.building||'').trim()===UI.building)).slice().reverse().map(a=>`
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <b>${esc(a.roomNo)} • ${esc(a.name)}</b>
             <span class="badge b-muted">Moved Out: ${esc(a.moveOutDate||'-')}</span>
           </div>
           <div style="font-size:.8em;color:var(--muted);margin-top:4px">
-            📞 ${esc(a.phone||'N/A')}${a.rent?` · Rent: ${fmt(a.rent)}`:''}${a.deposit?` · Deposit: ${fmt(a.deposit)}`:''}${a.finalBalance!=null?` · Final: ${fmt(a.finalBalance)}`:''}
+            📞 ${esc(a.phone||'N/A')}${a.moveIn?` · Aaye: ${esc(formatDateIN(a.moveIn))}`:''}${a.rent?` · Rent: ${fmt(a.rent)}`:''}${a.deposit?` · Advance: ${fmt(a.deposit)}`:''}${a.finalBalance!=null?` · Final: ${fmt(a.finalBalance)}`:''}
             ${a.note?`<div style="margin-top:3px;color:var(--text)">📝 ${esc(a.note)}</div>`:''}
           </div>
-          ${a.docIds && a.docIds.length ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px">${a.docIds.map((d,di)=>`<button type="button" class="btn btn-soft btn-xs" onclick="viewKycDoc('${esc(d)}')">📎 ID #${di+1}</button>`).join('')}</div>` : ''}
+          ${(a.photoId || (a.docIds && a.docIds.length)) ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px">${a.photoId ? `<button type="button" class="btn btn-primary btn-xs" onclick="viewKycDoc('${esc(a.photoId)}')">👤 Photo</button>` : ''}${(a.docIds||[]).map((d,di)=>`<button type="button" class="btn btn-soft btn-xs" onclick="viewKycDoc('${esc(d)}')">📎 ID #${di+1}</button>`).join('')}</div>` : ''}
         </div>
       `).join('') : '<div class="card empty-box">Koi purana kirayedar archive nahi hai.</div>'}
     ` : `
-      ${(UI.building==='ALL'?DB.trash:DB.trash.filter(t=>(t.building||'')===UI.building)).length ? (UI.building==='ALL'?DB.trash:DB.trash.filter(t=>(t.building||'')===UI.building)).slice().reverse().map(t=>`
+      ${(UI.building==='ALL'?DB.trash:DB.trash.filter(t=>String(t.building||'').trim()===UI.building)).length ? (UI.building==='ALL'?DB.trash:DB.trash.filter(t=>String(t.building||'').trim()===UI.building)).slice().reverse().map(t=>`
         <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <div>
             <b>${esc(t.roomNo)} • ${esc(t.name||'Khali')}</b>
@@ -2155,7 +3146,7 @@ function renderSettingsTab(){
     <div class="card">
       <div style="font-weight:800;margin-bottom:6px">🩺 Live Diagnostics</div>
       <div style="font-size:.82em;color:var(--muted);line-height:1.7">
-        • Version: <b>v4.4.1 · Building-Wise Alag Hisab (Full Audit Fixed)</b><br>
+        • Version: <b>v4.6.4 · Final Audited Safe (Profile + Bijli + Building + Strict Cloud)</b><br>
         • Cloud Status: <b>${typeof getCloudStatusLabel === 'function' ? esc(getCloudStatusLabel()) : 'Offline'}</b><br>
         • Storage Key: <code>${STORAGE_KEY}</code> (${(lsBytes/1024).toFixed(1)} KB)<br>
         • Rooms: <b>${DB.rooms.length}</b> · Payments: <b>${DB.payments.length}</b> · Archive: <b>${DB.archive.length}</b><br>
@@ -2237,6 +3228,7 @@ function toggleFeature(k){
 function showModal(title, bodyHtml, footerHtml=''){
   closeScannerStream();
   if(typeof closeKycCamera === 'function') closeKycCamera();
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
   if(typeof stopVoiceRec === 'function') stopVoiceRec(true);
   if(typeof stopVoicePlayback === 'function') stopVoicePlayback();
   document.body.classList.add('has-modal');
@@ -2252,9 +3244,24 @@ function showModal(title, bodyHtml, footerHtml=''){
     </div>
   </div>`;
 }
-function closeModal(){
+function closeModal(keepPending=false){
+  if(!keepPending){
+    if(window._pendingPhotoIsNew && window._pendingPhotoId){
+      delete PHOTO_URL_CACHE[window._pendingPhotoId];
+      idbDel(window._pendingPhotoId).catch(()=>{});
+      window._pendingPhotoId = '';
+      window._pendingPhotoIsNew = false;
+    }
+    if(Array.isArray(window._pendingNewKyc) && window._pendingNewKyc.length){
+      window._pendingNewKyc.forEach(d=>{
+        if(d && d.id){ delete PHOTO_URL_CACHE[d.id]; idbDel(d.id).catch(()=>{}); }
+      });
+      window._pendingNewKyc = [];
+    }
+  }
   closeScannerStream();
   if(typeof closeKycCamera === 'function') closeKycCamera();
+  if(typeof closeProfileCamera === 'function') closeProfileCamera();
   if(typeof stopVoiceRec === 'function') stopVoiceRec(true);
   if(typeof stopVoicePlayback === 'function') stopVoicePlayback();
   document.body.classList.remove('has-modal');
@@ -2277,8 +3284,26 @@ function openRoomModal(roomId=null, focusSection=null, prefill=null){
       <span style="color:var(--muted)">Ab Room No., Kirayedar ka naam aur kiraya bhar kar <b>Save Room</b> daba dein.</span>
     </div>` : '';
 
+  const initPhotoId = r ? getTenantPhotoDocId(r) : '';
+  const cachedInitPhoto = initPhotoId && PHOTO_URL_CACHE[initPhotoId];
+  window._pendingPhotoId = r ? (r.photoId || '') : '';
+  window._pendingPhotoIsNew = false;
+
   const body = `
     ${scanBanner}
+    <div style="display:flex;align-items:center;gap:11px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:9px;margin-bottom:10px">
+      <div id="rmPhotoPreview" class="rm-avatar" style="width:56px;height:56px;border-radius:13px;font-size:1.25em" onclick="pickFile('rmPhotoFileInp')">
+        ${cachedInitPhoto ? `<img src="${cachedInitPhoto}" alt="Photo">` : '👤'}
+      </div>
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:800;font-size:.86em;margin-bottom:4px">👤 Kirayedar Ki Photo</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-xs" onclick="pickFile('rmPhotoFileInp')">🖼️ Gallery / Photo Chunein</button>
+          <input id="rmPhotoFileInp" type="file" accept="image/*" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0" onchange="handleProfilePhotoFile('MODAL', this)">
+        </div>
+      </div>
+    </div>
+
     <div class="row2">
       <div class="fld"><label>Room No. *</label><input id="rmNo" class="inp" placeholder="R01" value="${esc(initRoomNo)}"></div>
       <div class="fld"><label>Building</label>
@@ -2305,13 +3330,40 @@ function openRoomModal(roomId=null, focusSection=null, prefill=null){
     </div>
     <div class="${F('depositTrack')?'row3':'row2'}">
       <div class="fld"><label>Kiraya ₹/m</label><input id="rmRent" type="number" inputmode="numeric" class="inp" value="${r?num(r.rent):''}" placeholder="2500"></div>
-      ${F('depositTrack') ? `<div class="fld"><label>Deposit ₹</label><input id="rmDep" type="number" inputmode="numeric" class="inp" value="${r?num(r.deposit):0}"></div>` : `<input id="rmDep" type="hidden" value="${r?num(r.deposit):0}">`}
+      ${F('depositTrack') ? `<div class="fld"><label>Advance / Deposit ₹</label><input id="rmDep" type="number" inputmode="numeric" class="inp" value="${r?num(r.deposit):0}"></div>` : `<input id="rmDep" type="hidden" value="${r?num(r.deposit):0}">`}
       <div class="fld"><label>Pichla Baki ₹</label><input id="rmOpen" type="number" inputmode="numeric" class="inp" value="${r?num(r.openingDue):0}"></div>
     </div>
+    ${F('depositTrack') ? `
+    <div class="row2">
+      <div class="fld"><label>Advance Tarikh</label><input id="rmDepDate" type="date" class="inp" value="${esc(r&&r.depositDate?r.depositDate:(r&&r.moveIn?r.moveIn:todayISO()))}"></div>
+      <div class="fld"><label>Advance Mode</label>
+        <select id="rmDepMode" class="inp">
+          ${['Cash','UPI','Bank'].map(m=>`<option value="${m}" ${(r&&r.depositMode?r.depositMode:'Cash')===m?'selected':''}>${m}</option>`).join('')}
+        </select>
+      </div>
+    </div>` : ''}
     <div class="row3">
       <div class="fld"><label>Floor</label><input id="rmFloor" class="inp" placeholder="1st" value="${esc(r?r.floor||'':'')}"></div>
       <div class="fld"><label>Log (Members)</label><input id="rmMem" type="number" min="1" class="inp" value="${r?(num(r.members)||1):1}"></div>
-      <div class="fld"><label>Move-in Date</label><input id="rmDate" type="date" class="inp" value="${esc(r&&r.moveIn?r.moveIn:todayISO())}" ${r && !F('editableMoveIn') ? 'disabled' : ''}></div>
+      <div class="fld"><label>Aane Ki Tarikh</label><input id="rmDate" type="date" class="inp" value="${esc(r&&r.moveIn?r.moveIn:todayISO())}" ${r && !F('editableMoveIn') ? 'disabled' : ''}></div>
+    </div>
+
+    <div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;margin:8px 0">
+      <div style="font-weight:800;font-size:.86em;margin-bottom:7px">🪪 Kirayedar Ki Poori Jankari (Details Page Ke Liye)</div>
+      <div class="row2">
+        <div class="fld"><label>ID Proof Type</label>
+          <select id="rmIdType" class="inp">
+            ${['','Aadhaar Card','Voter ID','Driving Licence','PAN Card','Student / Job ID','Other ID'].map(t=>`<option value="${esc(t)}" ${(r&&r.idType||'')===t?'selected':''}>${t||'-- Chunein --'}</option>`).join('')}
+          </select>
+        </div>
+        <div class="fld"><label>ID No. / Last 4 Digits</label><input id="rmIdNo" class="inp" placeholder="Optional" value="${esc(r?r.idNumber||'':'')}"></div>
+      </div>
+      <div class="row2">
+        <div class="fld"><label>Pita / Guardian Naam</label><input id="rmFather" class="inp" placeholder="Optional" value="${esc(r?r.fatherName||'':'')}"></div>
+        <div class="fld"><label>Kaam / Padhai</label><input id="rmOcc" class="inp" placeholder="Student / Job" value="${esc(r?r.occupation||'':'')}"></div>
+      </div>
+      <div class="fld"><label>Ghar Ka Pata (Address)</label><input id="rmAddr" class="inp" placeholder="Gaon / Shahar / District" value="${esc(r?r.address||'':'')}"></div>
+      <div class="fld" style="margin:0"><label>Note (Optional)</label><input id="rmNote" class="inp" placeholder="Jaise: 11 mahine ka agreement" value="${esc(r?r.tenantNote||'':'')}"></div>
     </div>
 
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;margin:8px 0">
@@ -2364,7 +3416,18 @@ function openRoomModal(roomId=null, focusSection=null, prefill=null){
     <button class="btn btn-soft" onclick="closeModal()">Cancel</button>
     <button class="btn btn-primary" onclick="saveRoomModal('${r?r.id:''}')">💾 Save Room</button>
   `);
-  if(r) loadKycThumbs(r.id);
+  if(r){
+    loadKycThumbs(r.id);
+    if(initPhotoId && !cachedInitPhoto){
+      idbGet(initPhotoId).then(rec=>{
+        if(rec && rec.dataUrl){
+          PHOTO_URL_CACHE[initPhotoId] = rec.dataUrl;
+          const pv = document.getElementById('rmPhotoPreview');
+          if(pv) pv.innerHTML = `<img src="${rec.dataUrl}" alt="Photo">`;
+        }
+      }).catch(()=>{});
+    }
+  }
   if(focusSection==='kyc'){
     setTimeout(()=>{const el=document.getElementById('kycSection'); if(el) el.scrollIntoView({behavior:'smooth'});}, 80);
   }
@@ -2599,6 +3662,7 @@ async function viewKycDoc(docId){
 async function deleteKycDoc(roomId, docId){
   if(!confirm('Kya yeh ID Proof delete karein?')) return;
   await idbDel(docId);
+  delete PHOTO_URL_CACHE[docId];
   if(roomId === 'NEW'){
     window._pendingNewKyc = (window._pendingNewKyc||[]).filter(x=>x.id!==docId);
     document.getElementById('kycListBox').innerHTML = renderKycGridHtml(null);
@@ -2642,7 +3706,7 @@ function saveRoomModal(roomId){
 
   let r = roomId ? DB.rooms.find(x=>x.id===roomId) : null;
   if(!r){
-    const dup = DB.rooms.find(x=>x.roomNo.toLowerCase()===roomNo.toLowerCase() && (x.building||'')===(building||''));
+    const dup = DB.rooms.find(x=>x.roomNo.toLowerCase()===roomNo.toLowerCase() && String(x.building||'').trim()===String(building||'').trim());
     if(dup && !confirm(`⚠️ "${roomNo}" (${building}) pehle se maujood hai. Kya phir bhi naya duplicate room banana hai?`)){
       return;
     }
@@ -2650,6 +3714,7 @@ function saveRoomModal(roomId){
     DB.rooms.push(r);
     if(window._pendingNewKyc && window._pendingNewKyc.length){
       DB.kycMeta[r.id] = window._pendingNewKyc.slice();
+      window._pendingNewKyc = [];
     }
   }
   const bcEl = document.getElementById('rmBarcode');
@@ -2661,6 +3726,33 @@ function saveRoomModal(roomId){
   r.phone = phone;
   r.rent = rent;
   r.deposit = deposit;
+  const depDateEl = document.getElementById('rmDepDate');
+  const depModeEl = document.getElementById('rmDepMode');
+  if(depDateEl) r.depositDate = depDateEl.value || moveIn;
+  if(depModeEl) r.depositMode = depModeEl.value || 'Cash';
+  if(window._pendingPhotoId){
+    const prevPhoto = r.photoId;
+    r.photoId = window._pendingPhotoId;
+    if(prevPhoto && prevPhoto !== r.photoId){
+      delete PHOTO_URL_CACHE[prevPhoto];
+      markDeletedId(prevPhoto);
+      idbDel(prevPhoto).catch(()=>{});
+    }
+  }
+  window._pendingPhotoIsNew = false;
+  window._pendingPhotoId = '';
+  const idTypeEl = document.getElementById('rmIdType');
+  const idNoEl = document.getElementById('rmIdNo');
+  const fathEl = document.getElementById('rmFather');
+  const occEl = document.getElementById('rmOcc');
+  const addrEl = document.getElementById('rmAddr');
+  const noteEl = document.getElementById('rmNote');
+  if(idTypeEl) r.idType = idTypeEl.value.trim();
+  if(idNoEl) r.idNumber = idNoEl.value.trim();
+  if(fathEl) r.fatherName = fathEl.value.trim();
+  if(occEl) r.occupation = occEl.value.trim();
+  if(addrEl) r.address = addrEl.value.trim();
+  if(noteEl) r.tenantNote = noteEl.value.trim();
   r.openingDue = openingDue;
   r.building = building;
   r.floor = floor;
@@ -2668,12 +3760,19 @@ function saveRoomModal(roomId){
   r.moveIn = moveIn;
   r.updatedAt = Date.now();
   if(!r.vacant) delete r.vacatedAt;
-  if(!Object.keys(DB.bills).some(k=>k.startsWith(r.id+'_') && k < billKey(r.id, UI.month))) r.prevMeter = prevMeter;
+  else if(!r.vacatedAt) r.vacatedAt = Date.now();
+  const bk = billKey(r.id, UI.month);
+  const existingBill = DB.bills[bk];
+  if(!Object.keys(DB.bills).some(k=>k.startsWith(r.id+'_') && k < bk)) r.prevMeter = prevMeter;
   r.elecRate = rate;
 
-  DB.bills[billKey(r.id, UI.month)] = {
-    prevMeter, currMeter, rate, extra, fine, note:''
-  };
+  if(existingBill || currMeter !== prevMeter || extra > 0 || fine > 0){
+    DB.bills[bk] = {
+      prevMeter, currMeter, rate, extra, fine,
+      note: (existingBill && existingBill.note) || '',
+      meterEntered: currMeter !== prevMeter || !!(existingBill && existingBill.meterEntered)
+    };
+  }
 
   saveDB(true);
   beep();
@@ -2700,6 +3799,7 @@ function deleteRoom(roomId){
   r.deletedAt = todayISO();
   DB.trash.push(r);
   DB.rooms.splice(idx, 1);
+  if(UI.profileRoomId === r.id) UI.profileRoomId = null;
   markDeletedId(r.id);
   saveDB(true, {allowRoomDrop:true, reason:`Room ${r.roomNo} Trash`});
   render();
@@ -2716,6 +3816,8 @@ function restoreTrash(roomId){
 }
 function permDeleteTrash(roomId){
   if(!confirm('Hamesha ke liye delete karein?')) return;
+  const trObj = DB.trash.find(x=>x.id===roomId);
+  if(trObj && trObj.photoId) idbDel(trObj.photoId).catch(()=>{});
   const docs = getRoomKyc(roomId);
   docs.forEach(d=>{ if(d && d.id) idbDel(d.id).catch(()=>{}); });
   delete DB.kycMeta[roomId];
@@ -2766,8 +3868,8 @@ function openPayModal(roomId){
         <option value="manual">3. Manual Split</option>
       </select>
       <div id="manualAllocBox" class="row2" style="display:none;margin-top:6px">
-        <input id="allocOld" type="number" class="inp" placeholder="Pichla Baki ₹">
-        <input id="allocMon" type="number" class="inp" placeholder="Is Mahine ₹">
+        <input id="allocOld" type="number" inputmode="numeric" class="inp" placeholder="Pichla Baki ₹" oninput="syncManualAlloc('old',${Math.round(s.openingDue)})">
+        <input id="allocMon" type="number" inputmode="numeric" class="inp" placeholder="Is Mahine ₹" oninput="syncManualAlloc('mon',${Math.round(s.openingDue)})">
       </div>
     </div>` : ''}
 
@@ -2806,7 +3908,21 @@ function openPayModal(roomId){
 
 function toggleManualAlloc(){
   const v = document.getElementById('payAlloc').value;
-  document.getElementById('manualAllocBox').style.display = v==='manual' ? 'grid' : 'none';
+  const box = document.getElementById('manualAllocBox');
+  if(box) box.style.display = v==='manual' ? 'grid' : 'none';
+}
+function syncManualAlloc(changed, maxOld){
+  const amt = Math.max(0, num(document.getElementById('payAmt').value));
+  const oEl = document.getElementById('allocOld');
+  const mEl = document.getElementById('allocMon');
+  if(!oEl || !mEl) return;
+  if(changed === 'old'){
+    const ov = Math.min(amt, Math.max(0, maxOld), Math.max(0, num(oEl.value)));
+    mEl.value = Math.max(0, Math.round(amt - ov));
+  } else {
+    const mv = Math.min(amt, Math.max(0, num(mEl.value)));
+    oEl.value = Math.min(Math.max(0, maxOld), Math.max(0, Math.round(amt - mv)));
+  }
 }
 
 function submitPayment(roomId){
@@ -2952,7 +4068,7 @@ function saveEditPayment(payId){
   const r = DB.rooms.find(x=>x.id===p.roomId);
   const oldOp = num(p.allocOpening);
   let newOp = 0;
-  if(r && oldOp > 0){
+  if(r && !p.archivedTenant && oldOp > 0){
     // Restore previous opening deduction first, then preserve opening allocation cleanly
     r.openingDue = num(r.openingDue) + oldOp;
     newOp = Math.min(newAmt, r.openingDue, oldOp);
@@ -2977,7 +4093,7 @@ function deletePaymentEntry(payId, reopenRoomId=null){
   if(idx < 0) return;
   const p = DB.payments[idx];
   const r = DB.rooms.find(x=>x.id===p.roomId);
-  if(r && num(p.allocOpening) > 0){
+  if(r && !p.archivedTenant && num(p.allocOpening) > 0){
     r.openingDue = num(r.openingDue) + num(p.allocOpening);
   }
   markDeletedId(p.id);
@@ -3399,16 +4515,18 @@ function confirmMoveOut(roomId){
   if(F('archiveHistory')){
     DB.archive.push({
       id:uid('arc'), roomNo:r.roomNo, building:r.building, name:oldName, phone:r.phone,
-      rent:r.rent, deposit:r.deposit, moveIn:r.moveIn,
+      rent:r.rent, deposit:r.deposit, depositDate:r.depositDate||r.moveIn||'', depositMode:r.depositMode||'Cash',
+      moveIn:r.moveIn, idType:r.idType||'', idNumber:r.idNumber||'', fatherName:r.fatherName||'',
+      address:r.address||'', occupation:r.occupation||'', photoId:r.photoId||'',
       moveOutDate:document.getElementById('moDate').value || todayISO(),
       finalBalance: num(r.deposit) - s.totalDue,
       note:document.getElementById('moNote').value.trim(),
       docIds: oldKyc.map(d=>d.id)
     });
   }
-  // Isolate old tenant's same-month payments so a new tenant moving in same month starts clean
+  // Isolate ALL of old tenant's payments so a new tenant's Profile History & Trust Score start 100% clean
   DB.payments.forEach(p=>{
-    if(p.roomId === r.id && p.month === UI.month && !p.archivedTenant){
+    if(p.roomId === r.id && !p.archivedTenant){
       p.archivedTenant = oldName;
     }
   });
@@ -3417,7 +4535,7 @@ function confirmMoveOut(roomId){
   delete DB.reminded[billKey(r.id, UI.month)];
   delete DB.kycReminded[r.id];
 
-  r.name = ''; r.phone = ''; r.vacant = true; r.deposit = 0; r.openingDue = 0; r.members = 1;
+  r.name = ''; r.phone = ''; r.vacant = true; r.deposit = 0; r.depositDate = ''; r.depositMode = 'Cash'; r.openingDue = 0; r.members = 1; r.photoId = ''; r.idType = ''; r.idNumber = ''; r.fatherName = ''; r.address = ''; r.occupation = ''; r.tenantNote = '';
   r.vacatedAt = Date.now(); r.updatedAt = Date.now();
   r.prevMeter = s.curr;
   delete DB.kycMeta[r.id];
@@ -3433,19 +4551,20 @@ function openElecModal(roomId){
   const r = DB.rooms.find(x=>x.id===roomId);
   if(!r) return;
   const b = getBillRecord(r, UI.month);
+  const effRent = r.vacant ? 0 : num(r.rent);
   const body = `
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;margin-bottom:10px;font-size:.85em">
-      <div style="font-weight:800">${esc(r.roomNo)} • ${esc(r.name)} (${monthName(UI.month)})</div>
-      <div style="color:var(--muted);margin-top:2px">Kiraya: <b>${fmt(r.rent)}</b> · Pichla Baki: <b>${fmt(r.openingDue)}</b></div>
+      <div style="font-weight:800">${esc(r.roomNo)} • ${esc(r.vacant ? 'Khali Room' : r.name)} (${monthName(UI.month)})</div>
+      <div style="color:var(--muted);margin-top:2px">Kiraya: <b>${fmt(effRent)}</b> · Pichla Baki: <b>${fmt(r.vacant ? 0 : r.openingDue)}</b></div>
     </div>
     <div class="row3">
-      <div class="fld"><label>Purani Reading</label><input id="elPrev" type="number" inputmode="numeric" class="inp" value="${b.prev}" oninput="calcElecLive(${num(r.rent)})"></div>
-      <div class="fld"><label>Nayi Reading *</label><input id="elCurr" type="number" inputmode="numeric" class="inp" style="font-weight:800;border-color:var(--primary)" value="${b.curr}" oninput="calcElecLive(${num(r.rent)})"></div>
-      <div class="fld"><label>₹ / Unit</label><input id="elRate" type="number" inputmode="numeric" class="inp" value="${b.rate}" oninput="calcElecLive(${num(r.rent)})"></div>
+      <div class="fld"><label>Purani Reading</label><input id="elPrev" type="number" inputmode="numeric" class="inp" value="${b.prev}" oninput="calcElecLive(${effRent})"></div>
+      <div class="fld"><label>Nayi Reading *</label><input id="elCurr" type="number" inputmode="numeric" class="inp" style="font-weight:800;border-color:var(--primary)" value="${b.curr}" oninput="calcElecLive(${effRent})"></div>
+      <div class="fld"><label>₹ / Unit</label><input id="elRate" type="number" inputmode="numeric" class="inp" value="${b.rate}" oninput="calcElecLive(${effRent})"></div>
     </div>
     <div class="row2">
-      <div class="fld"><label>Extra Charge (Paani/Safai) ₹</label><input id="elExtra" type="number" inputmode="numeric" class="inp" value="${b.extra}" oninput="calcElecLive(${num(r.rent)})"></div>
-      <div class="fld"><label>Late Fine ₹</label><input id="elFine" type="number" inputmode="numeric" class="inp" value="${b.fine}" oninput="calcElecLive(${num(r.rent)})"></div>
+      <div class="fld"><label>Extra Charge (Paani/Safai) ₹</label><input id="elExtra" type="number" inputmode="numeric" class="inp" value="${b.extra}" oninput="calcElecLive(${effRent})"></div>
+      <div class="fld"><label>Late Fine ₹</label><input id="elFine" type="number" inputmode="numeric" class="inp" value="${b.fine}" oninput="calcElecLive(${effRent})"></div>
     </div>
     <div id="elLiveBox" style="background:var(--primary-soft);border:1.5px solid var(--primary);border-radius:12px;padding:11px;font-size:.88em"></div>
   `;
@@ -3453,7 +4572,7 @@ function openElecModal(roomId){
     <button type="button" class="btn btn-soft" onclick="closeModal()">Cancel</button>
     <button type="button" class="btn btn-primary" onclick="saveElecModal('${r.id}')">💾 Bijli Save Karein</button>
   `);
-  calcElecLive(num(r.rent));
+  calcElecLive(effRent);
 }
 
 function calcElecLive(rent){
@@ -3490,7 +4609,8 @@ function saveElecModal(roomId){
   }
   if(!Object.keys(DB.bills).some(k=>k.startsWith(r.id+'_') && k < billKey(r.id, UI.month))) r.prevMeter = prevMeter;
   r.elecRate = rate;
-  DB.bills[billKey(r.id, UI.month)] = {prevMeter, currMeter, rate, extra, fine, note:''};
+  const oldRec = DB.bills[billKey(r.id, UI.month)];
+  DB.bills[billKey(r.id, UI.month)] = {prevMeter, currMeter, rate, extra, fine, note:(oldRec && oldRec.note)||'', meterEntered:true};
   saveDB(true);
   beep();
   closeModal();
@@ -3541,7 +4661,8 @@ function saveBulkMeter(){
   occ.forEach(r=>{
     const b = getBillRecord(r, UI.month);
     const nv = Math.max(0, num(document.getElementById('bm_'+r.id).value));
-    DB.bills[billKey(r.id, UI.month)] = {prevMeter:b.prev, currMeter:nv, rate:b.rate, extra:b.extra, fine:b.fine, note:b.note};
+    const exB = DB.bills[billKey(r.id, UI.month)];
+    DB.bills[billKey(r.id, UI.month)] = {prevMeter:b.prev, currMeter:nv, rate:b.rate, extra:b.extra, fine:b.fine, note:b.note, meterEntered: nv !== b.prev || !!(exB && exB.meterEntered)};
   });
   saveDB(true); beep('save'); closeModal(); render(); toast('⚡ Sabhi meter readings save ho gayi!');
 }
@@ -3766,7 +4887,11 @@ function parseCsvLines(raw){
       floor: idxOf(['floor','manzil']),
       name: idxOf(['tenant','tenantname','name','kirayedar','naam']),
       phone: idxOf(['fullphone','phone','mobile','mob','contact','whatsapp']),
-      moveIn: idxOf(['joindate','movein','moveindate','date','joined']),
+      moveIn: idxOf(['joindate','movein','moveindate','joined']),
+      depositDate: idxOf(['advancedate','depositdate']),
+      idType: idxOf(['idtype','kyctype']),
+      idNumber: idxOf(['idnumber','idno']),
+      address: idxOf(['address','homeaddress','pata']),
       members: idxOf(['members','member','log','people']),
       rent: idxOf(['rent','kiraya','monthlyrent']),
       units: idxOf(['units','unit']),
@@ -3848,6 +4973,10 @@ function parseCsvLines(raw){
         extra,
         openingDue,
         deposit,
+        depositDate: /^\d{4}-\d{2}-\d{2}$/.test(get('depositDate')) ? get('depositDate') : '',
+        idType: get('idType') || '',
+        idNumber: get('idNumber') || '',
+        address: get('address') || '',
         paid,
         bakiDisplay: bakiCol != null ? bakiCol : Math.max(0, openingDue + Math.max(0, rent + elecAmt + extra - paid))
       });
@@ -3962,13 +5091,17 @@ function importCsvData(mode){
   let savedCnt = 0;
   arr.forEach(x=>{
     const rowBldg = x.building || targetBldg;
-    let target = DB.rooms.find(r=>r.roomNo.toLowerCase()===x.roomNo.toLowerCase() && (r.building||'')===rowBldg);
+    let target = DB.rooms.find(r=>r.roomNo.toLowerCase()===x.roomNo.toLowerCase() && String(r.building||'').trim()===String(rowBldg||'').trim());
     if(target && mode==='merge'){
       if(!x.vacant && x.name){ target.name = x.name; target.vacant = false; }
       if(x.phone) target.phone = x.phone;
       if(x.rent > 0) target.rent = x.rent;
       if(x.openingDue > 0) target.openingDue = x.openingDue;
       if(x.deposit > 0) target.deposit = x.deposit;
+      if(x.depositDate) target.depositDate = x.depositDate;
+      if(x.idType) target.idType = x.idType;
+      if(x.idNumber) target.idNumber = x.idNumber;
+      if(x.address) target.address = x.address;
       if(x.moveIn) target.moveIn = x.moveIn;
       if(x.members > 1) target.members = x.members;
       target.building = rowBldg;
@@ -3983,6 +5116,10 @@ function importCsvData(mode){
         phone:x.phone,
         rent:x.rent,
         deposit:x.deposit,
+        depositDate:x.depositDate||'',
+        idType:x.idType||'',
+        idNumber:x.idNumber||'',
+        address:x.address||'',
         openingDue:x.openingDue,
         prevMeter:x.prevMeter,
         elecRate:x.elecRate || DB.settings.elecRate || 10,
@@ -4335,6 +5472,9 @@ async function downloadJSONBackup(){
     const vc = DB.settings.voiceClips[sk];
     if(vc && vc.id && !have.has(vc.id)) needed.push(vc.id);
   });
+  [...(DB.rooms||[]), ...(DB.archive||[]), ...(DB.trash||[])].forEach(item=>{
+    if(item && item.photoId && !have.has(item.photoId) && !needed.includes(item.photoId)) needed.push(item.photoId);
+  });
   if(needed.length && typeof CLOUD !== 'undefined' && CLOUD.status === 'ready' && window.GHCloud){
     for(const did of needed){
       try{
@@ -4401,13 +5541,13 @@ async function undoLastAutoBackup(){
 
 function exportOwnerCSV(){
   const scoped = getScopedRooms();
-  const hdr = ['RoomNo','Building','Barcode','Name','FullPhone','JoinDate','Members','Deposit','IDProofCount','Rent','PrevMeter','CurrMeter','Units','BijliAmt','ExtraFine','PichlaBaki','Paid','KulBaki','TrustScore','Status'];
+  const hdr = ['RoomNo','Building','Barcode','Name','FullPhone','JoinDate','Members','Deposit','AdvanceDate','IDType','IDNumber','Address','IDProofCount','Rent','PrevMeter','CurrMeter','Units','BijliAmt','ExtraFine','PichlaBaki','Paid','KulBaki','TrustScore','Status'];
   const rows = scoped.map(r=>{
     const s = calcRoomSummary(r, UI.month);
     const sc = calcTrustScore(r);
     return [
       r.roomNo, r.building||'', r.barcode||'', r.vacant?'Khali':r.name, cleanPhone(r.phone),
-      r.moveIn||'', num(r.members)||1, num(r.deposit), getRoomKyc(r.id).length,
+      r.moveIn||'', num(r.members)||1, num(r.deposit), r.depositDate||'', r.idType||'', r.idNumber||'', r.address||'', getRoomKyc(r.id).length,
       s.rent, s.prev, s.curr, s.units, s.elecAmt, s.extra+s.fine,
       s.openingDue, s.paidTotal, s.totalDue, sc.score, s.status
     ].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',');
@@ -4426,7 +5566,9 @@ async function resetAllDataZero(){
   localStorage.removeItem(BAK_KEY);
   localStorage.removeItem(CONFLICT_BAK);
   localStorage.removeItem('ghar_hisab_active_bldg');
-  UI.building = 'ALL';
+  UI.building = 'ALL'; UI.profileRoomId = null;
+  Object.keys(PHOTO_URL_CACHE).forEach(k=>delete PHOTO_URL_CACHE[k]);
+  Object.keys(VOICE_CACHE).forEach(k=>delete VOICE_CACHE[k]);
   try{ await idbClear(); }catch(e){}
   DB = emptyState();
   if(typeof CLOUD !== 'undefined'){ CLOUD.conflict = false; _conflictShown = false; }
@@ -5152,6 +6294,9 @@ function smartMergeStates(localRaw, remoteRaw){
       if(!intentionalVacate){
         if(!mergedR.name && older.name){ mergedR.name = older.name; mergedR.vacant = false; }
         if(!mergedR.phone && older.phone) mergedR.phone = older.phone;
+        ['photoId','depositDate','idType','idNumber','fatherName','address','occupation','tenantNote'].forEach(fk=>{
+          if(!mergedR[fk] && older[fk] && !(fk === 'photoId' && del[older[fk]])) mergedR[fk] = older[fk];
+        });
       }
       if(!mergedR.barcode && older.barcode) mergedR.barcode = older.barcode;
       mergedR.prevMeter = Math.max(num(rem.prevMeter), num(r.prevMeter));
@@ -5172,7 +6317,8 @@ function smartMergeStates(localRaw, remoteRaw){
       const rb = bills[k], lb = L.bills[k];
       bills[k] = Object.assign({}, rb, lb, {
         prevMeter: Math.max(num(rb.prevMeter), num(lb.prevMeter)),
-        currMeter: Math.max(num(rb.currMeter), num(lb.currMeter))
+        currMeter: Math.max(num(rb.currMeter), num(lb.currMeter)),
+        meterEntered: !!(rb.meterEntered || lb.meterEntered)
       });
     }
   });
@@ -5210,7 +6356,7 @@ function smartMergeStates(localRaw, remoteRaw){
   });
 
   return {
-    version: '4.4',
+    version: '4.6',
     settings,
     rooms: Object.values(roomMap),
     bills,
@@ -5221,6 +6367,14 @@ function smartMergeStates(localRaw, remoteRaw){
     kycReminded: Object.assign({}, R.kycReminded, L.kycReminded),
     kycMeta,
     expenses: mergeById(R.expenses, L.expenses),
+    elecMeta: (function(){
+      const em = Object.assign({}, R.elecMeta || {});
+      Object.keys(L.elecMeta || {}).forEach(k=>{
+        const lv = L.elecMeta[k], rv = em[k];
+        if(!rv || num(lv && lv.updatedAt) >= num(rv && rv.updatedAt)) em[k] = Object.assign({}, lv);
+      });
+      return em;
+    })(),
     deletedIds: del,
     updatedAt: Date.now()
   };
@@ -5697,7 +6851,9 @@ function doCloudLogout(){
     }
     stopCloudListener();
     DB = emptyState();
-    UI.building = 'ALL';
+    UI.building = 'ALL'; UI.profileRoomId = null;
+    Object.keys(PHOTO_URL_CACHE).forEach(k=>delete PHOTO_URL_CACHE[k]);
+    Object.keys(VOICE_CACHE).forEach(k=>delete VOICE_CACHE[k]);
     [STORAGE_KEY, BAK_KEY, SYNC_KEY, DOCQ_KEY, CONFLICT_BAK, SEEN_KEY, 'ghar_hisab_active_bldg'].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });
     SYNC.baseRev = 0; SYNC.dirty = false; SYNC.known = false; SYNC.ver++;
     SYNC.lastCloudRooms = 0; SYNC.lastCloudPays = 0; SYNC.lastCloudPaidSum = 0;
