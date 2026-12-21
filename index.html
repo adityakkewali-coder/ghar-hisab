@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#059669">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ghar Hisab v4.6.4 · Final Audited Safe</title>
+<title>Ghar Hisab v4.6.7 · Full A-Z Audited Safe</title>
 <style>
 :root{
   --bg:#f1f5f9;--surface:#ffffff;--surface2:#f8fafc;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;
@@ -316,7 +316,7 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
 
 <header class="app-hdr">
   <div class="hdr-left">
-    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.6.4 Safe</span></div>
+    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.6.7 Safe</span></div>
     <div class="hdr-sub" id="hdrSub" onclick="openTab('settings')" style="cursor:pointer">☁️ Connecting...</div>
   </div>
   <div class="hdr-actions">
@@ -1333,24 +1333,86 @@ function getRoomMonthPayments(roomId, ym){
   return DB.payments.filter(p => p.roomId === roomId && p.month === ym && !p.archivedTenant);
 }
 
+function getAppTrackingStartYM(){
+  let minYM = currentYM();
+  (DB.payments || []).forEach(p=>{
+    if(p && p.month && /^\d{4}-\d{2}$/.test(p.month) && p.month < minYM) minYM = p.month;
+  });
+  Object.keys(DB.bills || {}).forEach(k=>{
+    const m = k.match(/_(\d{4}-\d{2})$/);
+    if(m && m[1] < minYM) minYM = m[1];
+  });
+  return minYM;
+}
+
+function isRoomActiveInMonth(room, ym){
+  if(room.vacant) return false;
+  const hasBill = !!DB.bills[billKey(room.id, ym)];
+  const hasPay = getRoomMonthPayments(room.id, ym).length > 0;
+  if(hasBill || hasPay) return true;
+  const moveYM = (room.moveIn && /^\d{4}-\d{2}/.test(String(room.moveIn))) ? String(room.moveIn).slice(0,7) : '';
+  if(moveYM && ym < moveYM) return false;
+  const trackStart = getAppTrackingStartYM();
+  if(ym < trackStart) return false;
+  return true;
+}
+
+function calcPrevCarryDue(room, ym){
+  if(room.vacant) return { total: 0, elec: 0 };
+  const trackStart = getAppTrackingStartYM();
+  const moveYM = (room.moveIn && /^\d{4}-\d{2}/.test(String(room.moveIn))) ? String(room.moveIn).slice(0,7) : '';
+  let startYM = (moveYM && moveYM > trackStart) ? moveYM : trackStart;
+  if(ym <= startYM) return { total: 0, elec: 0 };
+  // Cap lookback at 24 months for speed
+  const floorYM = shiftYM(ym, -24);
+  if(startYM < floorYM) startYM = floorYM;
+  let carryTotal = 0, carryElec = 0;
+  let cur = startYM;
+  let guard = 0;
+  while(cur < ym && guard < 25){
+    if(isRoomActiveInMonth(room, cur)){
+      const b = getBillRecord(room, cur);
+      const ps = getRoomMonthPayments(room.id, cur);
+      const pm = ps.reduce((s,p)=>s+(p.allocMonth!=null ? num(p.allocMonth) : num(p.amount)), 0);
+      const mDue = Math.max(0, b.monthBill - pm);
+      carryTotal += mDue;
+      const mElecPaid = mDue <= 0 ? b.elecAmt : Math.min(b.elecAmt, Math.max(0, pm - b.rent));
+      carryElec += Math.max(0, b.elecAmt - mElecPaid);
+    }
+    cur = shiftYM(cur, 1);
+    guard++;
+  }
+  return { total: carryTotal, elec: carryElec };
+}
+
 function calcRoomSummary(room, ym){
-  const b = getBillRecord(room, ym);
+  const activeInMonth = isRoomActiveInMonth(room, ym);
+  const rawB = getBillRecord(room, ym);
+  const b = activeInMonth ? rawB : {
+    ...rawB, rent: 0, elecAmt: 0, units: 0, extra: 0, fine: 0, monthBill: 0
+  };
   const pays = getRoomMonthPayments(room.id, ym);
   const paidTotal = pays.reduce((s,p)=>s+num(p.amount), 0);
   const paidMonth = pays.reduce((s,p)=>s+(p.allocMonth!=null ? num(p.allocMonth) : num(p.amount)), 0);
   const paidOpening = pays.reduce((s,p)=>s+num(p.allocOpening), 0);
-  const openingDue = num(room.openingDue);
+  const carryObj = activeInMonth ? calcPrevCarryDue(room, ym) : { total: 0, elec: 0 };
+  const prevCarryDue = carryObj.total;
+  const prevElecCarryDue = carryObj.elec;
+  const openingDue = activeInMonth ? (num(room.openingDue) + prevCarryDue) : 0;
   const monthDue = Math.max(0, b.monthBill - paidMonth);
-  const totalDue = room.vacant ? 0 : Math.max(0, openingDue + monthDue);
-  const isPaid = !room.vacant && totalDue <= 0 && (b.monthBill > 0 || paidTotal > 0);
-  const status = room.vacant ? 'Khali' : (totalDue <= 0 ? 'Paid' : 'Baki');
-  // Electricity-specific Paid vs Baki split (Rent settled first on partial payment; 100% Paid when totalDue <= 0)
-  const elecPaid = room.vacant
+  const totalDue = (room.vacant || !activeInMonth) ? 0 : Math.max(0, openingDue + monthDue);
+  const isPaid = !room.vacant && activeInMonth && totalDue <= 0 && (b.monthBill > 0 || paidTotal > 0);
+  const status = room.vacant ? 'Khali' : (!activeInMonth ? 'NoRecord' : (totalDue <= 0 ? 'Paid' : 'Baki'));
+  // Electricity-specific Paid vs Baki split (includes previous unpaid electricity carry-forward)
+  const elecPaid = (room.vacant || !activeInMonth)
     ? (b.elecAmt > 0 ? Math.min(b.elecAmt, paidMonth) : 0)
-    : (totalDue <= 0 ? b.elecAmt : Math.min(b.elecAmt, Math.max(0, paidMonth - b.rent)));
-  const elecDue = Math.max(0, b.elecAmt - elecPaid);
+    : (totalDue <= 0 ? (b.elecAmt + prevElecCarryDue) : Math.min(b.elecAmt, Math.max(0, paidMonth - b.rent)));
+  const elecDue = (room.vacant || !activeInMonth)
+    ? 0
+    : (totalDue <= 0 ? 0 : Math.max(0, b.elecAmt - Math.min(b.elecAmt, Math.max(0, paidMonth - b.rent))) + prevElecCarryDue);
   return {
     ...b,
+    activeInMonth, prevCarryDue, prevElecCarryDue,
     pays, paidTotal, paidMonth, paidOpening,
     openingDue, monthDue, totalDue, status, isPaid,
     elecPaid, elecDue
@@ -1358,28 +1420,30 @@ function calcRoomSummary(room, ym){
 }
 
 function calcElectricityStats(roomsArr, ym){
-  const list = (roomsArr || getScopedRooms()).filter(r => !r.vacant || getBillRecord(r, ym).units > 0);
-  let totalUnits = 0, totalElecAmt = 0, totalElecPaid = 0, totalElecDue = 0;
+  const list = (roomsArr || getScopedRooms()).filter(r => isRoomActiveInMonth(r, ym) || getBillRecord(r, ym).units > 0);
+  let totalUnits = 0, totalElecAmt = 0, totalElecCarry = 0, totalElecPaid = 0, totalElecDue = 0;
   let readingDone = 0, readingPending = 0, elecPaidCnt = 0, elecBakiCnt = 0;
   const rows = list.map(r => {
     const s = calcRoomSummary(r, ym);
     const rawBill = DB.bills[billKey(r.id, ym)];
     const hasSavedRec = !!rawBill && (rawBill.meterEntered === true || s.curr > s.prev || num(rawBill.currMeter) > 0);
     if(hasSavedRec || s.units > 0) readingDone++;
-    else if(!r.vacant) readingPending++;
+    else if(!r.vacant && s.activeInMonth) readingPending++;
     totalUnits += s.units;
     totalElecAmt += s.elecAmt;
+    totalElecCarry += s.prevElecCarryDue;
     totalElecPaid += s.elecPaid;
     totalElecDue += s.elecDue;
-    if(s.elecAmt > 0){
+    if(s.elecAmt > 0 || s.prevElecCarryDue > 0){
       if(s.elecDue <= 0) elecPaidCnt++;
       else elecBakiCnt++;
     }
     return { r, s, hasSavedRec };
   }).sort((a,b)=>String(a.r.roomNo).localeCompare(String(b.r.roomNo), undefined, {numeric:true}));
-  const elecPct = totalElecAmt > 0 ? Math.round((totalElecPaid / totalElecAmt) * 100) : 0;
+  const elecBillWithCarry = totalElecAmt + totalElecCarry;
+  const elecPct = elecBillWithCarry > 0 ? Math.min(100, Math.round((totalElecPaid / elecBillWithCarry) * 100)) : 0;
   return {
-    rows, totalRooms: list.length, totalUnits, totalElecAmt, totalElecPaid, totalElecDue,
+    rows, totalRooms: list.length, totalUnits, totalElecAmt, totalElecCarry, totalElecPaid, totalElecDue,
     readingDone, readingPending, elecPaidCnt, elecBakiCnt, elecPct
   };
 }
@@ -1473,10 +1537,8 @@ function calcTrustScore(room){
 
   for(let i=5; i>=0; i--){
     const ym = shiftYM(UI.month, -i);
-    // Only count months on/after moveIn if present (unless payments exist)
     const pays = getRoomMonthPayments(room.id, ym);
-    const moveYM = room.moveIn ? String(room.moveIn).slice(0,7) : '';
-    const hasActivity = pays.length > 0 || !!DB.bills[billKey(room.id, ym)] || ym === UI.month || (moveYM && ym >= moveYM);
+    const hasActivity = isRoomActiveInMonth(room, ym);
     const b = getBillRecord(room, ym);
     const paid = pays.reduce((s,p)=>s+num(p.amount), 0);
     let payDay = null;
@@ -1747,9 +1809,10 @@ function renderHome(){
 
   occ.forEach(r=>{
     const s = calcRoomSummary(r, UI.month);
-    totalBill += s.monthBill + s.openingDue + s.paidOpening;
+    if(s.activeInMonth) totalBill += s.monthBill + s.openingDue + s.paidOpening;
     totalPaid += s.paidTotal;
     totalDue += s.totalDue;
+    if(!s.activeInMonth) return;
     if(s.totalDue <= 0) paidCnt++; else bakiCnt++;
     const sc = calcTrustScore(r);
     if(sc.score >= 75) goodCnt++;
@@ -2043,7 +2106,8 @@ function renderRoomCard(r){
   const photoDocId = r.vacant ? '' : getTenantPhotoDocId(r);
   const cachedPhoto = photoDocId && PHOTO_URL_CACHE[photoDocId];
   const stBadge = r.vacant ? '<span class="badge b-muted">Khali</span>'
-    : (s.status==='Paid' ? '<span class="badge b-ok">Paid</span>' : '<span class="badge b-danger">Baki</span>');
+    : (s.status==='NoRecord' ? '<span class="badge b-muted">Is Mahine Nahi</span>'
+    : (s.status==='Paid' ? '<span class="badge b-ok">Paid</span>' : '<span class="badge b-danger">Baki</span>'));
 
   const phoneHtml = r.vacant ? '' : (hasPh
     ? `<span style="display:inline-flex;align-items:center;gap:4px">📞 <b>${revealed ? esc(cleanPhone(r.phone)) : esc(maskPhone(r.phone))}</b>
@@ -2724,7 +2788,7 @@ function renderBijliSub(){
       <div class="stat-box">
         <div class="stat-lbl">📌 Bijli Paise Baki</div>
         <div class="stat-val ${es.totalElecDue>0?'c-danger':'c-ok'}">${fmt(es.totalElecDue)}</div>
-        <div style="font-size:.74em;color:var(--muted)">${es.elecBakiCnt} rooms baki</div>
+        <div style="font-size:.74em;color:var(--muted)">${es.elecBakiCnt} rooms baki${es.totalElecCarry>0?` · Pichla: ${fmt(es.totalElecCarry)}`:''}</div>
       </div>
     </div>
 
@@ -2786,7 +2850,7 @@ function renderBijliSub(){
                 <td><b style="color:var(--accent)">${s.units} u</b><div style="font-size:.8em;color:var(--muted)">₹${s.rate}/u</div></td>
                 <td><b>${fmt(s.elecAmt)}</b></td>
                 <td class="c-ok"><b>${fmt(s.elecPaid)}</b></td>
-                <td class="${s.elecDue>0?'c-danger':'c-ok'}"><b>${fmt(s.elecDue)}</b></td>
+                <td class="${s.elecDue>0?'c-danger':'c-ok'}"><b>${fmt(s.elecDue)}</b>${s.prevElecCarryDue>0?`<div style="font-size:.78em;color:var(--warn)">Pichla: ${fmt(s.prevElecCarryDue)}</div>`:''}</td>
                 <td class="no-print">
                   <div style="display:flex;gap:4px">
                     <button type="button" class="btn btn-primary btn-xs" onclick="openElecModal('${r.id}')">⚡</button>
@@ -3146,7 +3210,7 @@ function renderSettingsTab(){
     <div class="card">
       <div style="font-weight:800;margin-bottom:6px">🩺 Live Diagnostics</div>
       <div style="font-size:.82em;color:var(--muted);line-height:1.7">
-        • Version: <b>v4.6.4 · Final Audited Safe (Profile + Bijli + Building + Strict Cloud)</b><br>
+        • Version: <b>v4.6.7 · Full A-Z Audited (Rent + Bijli Carry + CSV + Merge + Strict Cloud)</b><br>
         • Cloud Status: <b>${typeof getCloudStatusLabel === 'function' ? esc(getCloudStatusLabel()) : 'Offline'}</b><br>
         • Storage Key: <code>${STORAGE_KEY}</code> (${(lsBytes/1024).toFixed(1)} KB)<br>
         • Rooms: <b>${DB.rooms.length}</b> · Payments: <b>${DB.payments.length}</b> · Archive: <b>${DB.archive.length}</b><br>
@@ -5133,10 +5197,11 @@ function importCsvData(mode){
 
     // Save current month bill details if meter/extra present
     if(x.currMeter > x.prevMeter || x.extra > 0){
+      const defRateCsv = DB.settings.elecRate != null ? num(DB.settings.elecRate) : 10;
       DB.bills[billKey(target.id, UI.month)] = {
         prevMeter:x.prevMeter, currMeter:x.currMeter,
-        rate:x.elecRate || DB.settings.elecRate || 10,
-        extra:x.extra || 0, fine:0, note:'CSV Import'
+        rate:x.elecRate != null ? num(x.elecRate) : defRateCsv,
+        extra:x.extra || 0, fine:0, note:'CSV Import', meterEntered: x.currMeter > x.prevMeter
       };
     }
 
