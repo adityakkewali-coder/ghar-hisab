@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#059669">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ghar Hisab v4.6.7 · Full A-Z Audited Safe</title>
+<title>Ghar Hisab v5.1 · Strict Calc Safe</title>
 <style>
 :root{
   --bg:#f1f5f9;--surface:#ffffff;--surface2:#f8fafc;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;
@@ -293,6 +293,8 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
       <input id="loginPass" type="password" class="inp" autocomplete="current-password" placeholder="Password" onkeydown="if(event.key==='Enter'){event.preventDefault();doCloudLogin();}">
     </div>
     <button id="loginBtn" type="button" class="btn btn-primary btn-block" onclick="doCloudLogin()">🔐 Login</button>
+    <button type="button" class="btn btn-ok btn-block" style="margin-top:8px" onclick="doCloudSignup()">✨ Naya Account Banayein</button>
+    <button type="button" class="btn btn-soft btn-xs btn-block" style="margin-top:6px" onclick="doCloudReset()">Forgot Password?</button>
     <button id="loginOffBtn" type="button" class="btn btn-soft btn-block" style="display:none;margin-top:8px" onclick="useOfflineMode()">📴 Bina Internet Chalayein (Local Data)</button>
     <div style="text-align:center;margin-top:12px">
       <button type="button" class="btn btn-soft btn-xs" onclick="toggleFbCfgBox()">⚙️ Firebase Config Badlein</button>
@@ -316,7 +318,7 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
 
 <header class="app-hdr">
   <div class="hdr-left">
-    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v4.6.7 Safe</span></div>
+    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v5.1 Strict</span></div>
     <div class="hdr-sub" id="hdrSub" onclick="openTab('settings')" style="cursor:pointer">☁️ Connecting...</div>
   </div>
   <div class="hdr-actions">
@@ -536,7 +538,8 @@ function normalizeLegacyData(parsed){
     r.phone = ph;
     r.rent = rent;
     r.deposit = deposit;
-    r.openingDue = openingDue;
+    r.openingDue = safeMoney(openingDue);
+  r.openingDueUpdatedYM = UI.month;
     r.prevMeter = prevMeter;
     r.elecRate = elecRate;
     r.moveIn = moveIn;
@@ -900,6 +903,7 @@ function saveDB(makeBak=false, opts=false){
 function F(name){ return !!(DB.settings.features && DB.settings.features[name]); }
 function uid(p='id'){ return p+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7); }
 function num(v){ const n = Number(v); return isFinite(n) ? n : 0; }
+function safeMoney(v){ const n = Math.round(num(v)); return isFinite(n) ? Math.max(0, n) : 0; }
 function fmt(n){ return '₹' + Math.round(num(n)).toLocaleString('en-IN'); }
 function esc(s){
   return String(s==null?'':s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -1398,8 +1402,13 @@ function calcRoomSummary(room, ym){
   const carryObj = activeInMonth ? calcPrevCarryDue(room, ym) : { total: 0, elec: 0 };
   const prevCarryDue = carryObj.total;
   const prevElecCarryDue = carryObj.elec;
-  const openingDue = activeInMonth ? (num(room.openingDue) + prevCarryDue) : 0;
-  const monthDue = Math.max(0, b.monthBill - paidMonth);
+  const baseOpening = safeMoney(room.openingDue);
+  // Strict Anti-Double-Count Rule: if manual openingDue is already set, only add carry-forward
+  // from months after room.openingDueUpdatedYM (or cap so openingDue isn't duplicated on re-import)
+  const carryFloorYM = room.openingDueUpdatedYM || '';
+  const effectiveCarry = (carryFloorYM && ym <= carryFloorYM) ? 0 : prevCarryDue;
+  const openingDue = activeInMonth ? safeMoney(baseOpening + effectiveCarry) : 0;
+  const monthDue = Math.max(0, safeMoney(b.monthBill) - safeMoney(paidMonth));
   const totalDue = (room.vacant || !activeInMonth) ? 0 : Math.max(0, openingDue + monthDue);
   const isPaid = !room.vacant && activeInMonth && totalDue <= 0 && (b.monthBill > 0 || paidTotal > 0);
   const status = room.vacant ? 'Khali' : (!activeInMonth ? 'NoRecord' : (totalDue <= 0 ? 'Paid' : 'Baki'));
@@ -4916,6 +4925,24 @@ function parseBijliField(str, defaultRate){
   return {units: defaultRate>0 ? Math.round(mAmt/defaultRate) : 0, rate:defaultRate, amt:mAmt};
 }
 
+function parseDateFlexible(raw){
+  const s = String(raw || '').trim();
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if(m){
+    const d = m[1].padStart(2,'0'), mo = m[2].padStart(2,'0'), y = m[3];
+    if(Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31){
+      return `${y}-${mo}-${d}`;
+    }
+  }
+  return '';
+}
+function parseYMFlexible(raw){
+  const s = String(raw || '').trim();
+  if(/^\d{4}-\d{2}$/.test(s)) return s;
+  const d = parseDateFlexible(s);
+  return d ? d.slice(0,7) : '';
+}
 function parseCsvLines(raw){
   const cleaned = String(raw||'').replace(/^\uFEFF/,'');
   const lines = cleaned.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
@@ -4967,6 +4994,7 @@ function parseCsvLines(raw){
       deposit: idxOf(['deposit','advance','security']),
       paid: idxOf(['paid','vasuli','received','jama']),
       baki: idxOf(['kulbaki','baki','due','balance']),
+      month: idxOf(['month','ym','billmonth','mahina']),
       status: idxOf(['status'])
     };
     window._csvMeta = {hasHeader:true, cols:firstCols};
@@ -5015,7 +5043,8 @@ function parseCsvLines(raw){
       }
 
       const moveInRaw = get('moveIn');
-      const moveIn = /^\d{4}-\d{2}-\d{2}$/.test(moveInRaw) ? moveInRaw : todayISO();
+      const moveIn = parseDateFlexible(moveInRaw) || todayISO();
+      const rowMonth = parseYMFlexible(get('month'));
       const members = Math.max(1, Math.round(cleanMoney(get('members')) || 1));
 
       out.push({
@@ -5027,6 +5056,7 @@ function parseCsvLines(raw){
         vacant,
         phone: cleanPhone(get('phone')),
         moveIn,
+        rowMonth,
         members,
         rent,
         elecRate,
@@ -5196,9 +5226,10 @@ function importCsvData(mode){
     }
 
     // Save current month bill details if meter/extra present
+    const impYM = (x.rowMonth && /^\d{4}-\d{2}$/.test(x.rowMonth)) ? x.rowMonth : UI.month;
     if(x.currMeter > x.prevMeter || x.extra > 0){
       const defRateCsv = DB.settings.elecRate != null ? num(DB.settings.elecRate) : 10;
-      DB.bills[billKey(target.id, UI.month)] = {
+      DB.bills[billKey(target.id, impYM)] = {
         prevMeter:x.prevMeter, currMeter:x.currMeter,
         rate:x.elecRate != null ? num(x.elecRate) : defRateCsv,
         extra:x.extra || 0, fine:0, note:'CSV Import', meterEntered: x.currMeter > x.prevMeter
@@ -5207,14 +5238,14 @@ function importCsvData(mode){
 
     // Save Paid entry for current month cleanly (without duplicating)
     if(shouldImportPaid && x.paid > 0 && !target.vacant){
-      const existingPays = getRoomMonthPayments(target.id, UI.month);
+      const existingPays = getRoomMonthPayments(target.id, impYM);
       const existingPaidSum = existingPays.reduce((s,p)=>s+num(p.amount), 0);
       if(existingPaidSum === 0){
         DB.payments.push({
           id:uid('pay'),
           roomId:target.id,
-          month:UI.month,
-          amount:x.paid,
+          month:impYM,
+          amount:safeMoney(x.paid),
           allocOpening:0,
           allocMonth:x.paid,
           mode:'Cash',
@@ -6883,6 +6914,35 @@ function doCloudLogin(){
     btn.disabled = false; btn.textContent = '🔐 Login';
   });
 }
+function doCloudSignup(){
+  const u = (document.getElementById('loginUser').value || '').trim();
+  const p = document.getElementById('loginPass').value || '';
+  if(!u || p.length < 6){ setLoginErr('Username aur kam se kam 6 akshar ka password dalein'); return; }
+  if(!window.GHCloud){ setLoginErr('Cloud abhi load nahi hua.'); return; }
+  setLoginErr('');
+  const btn = document.getElementById('loginBtn');
+  if(btn){ btn.disabled = true; }
+  window.GHCloud.signup(u, p).then(()=>{
+    document.getElementById('loginPass').value = '';
+    beep('pay');
+    toast('🎉 Naya account ban gaya!');
+  }).catch(e=>{
+    beep('err');
+    setLoginErr(cloudErrText(e));
+  }).finally(()=>{
+    if(btn){ btn.disabled = false; btn.textContent = '🔐 Login'; }
+  });
+}
+function doCloudReset(){
+  const u = (document.getElementById('loginUser').value || '').trim();
+  if(!u){ setLoginErr('Pehle apna email/username likhein'); return; }
+  if(!u.includes('@')){ setLoginErr('Password reset sirf asli email ID par milta hai'); return; }
+  if(!window.GHCloud){ setLoginErr('Cloud abhi load nahi hua.'); return; }
+  setLoginErr('');
+  window.GHCloud.resetPassword(u)
+    .then(()=>toast('📩 Password reset link aapke email par bhej diya gaya!'))
+    .catch(e=>setLoginErr(cloudErrText(e)));
+}
 function useOfflineMode(){
   CLOUD.mode = 'offline'; CLOUD.status = 'offline';
   hideLoginScreen();
@@ -6997,7 +7057,7 @@ render();
 bootCloud();
 </script>
 <script>
-/* Firebase Cloud Layer (Project: ghar-hisab-8fc56 · Exact v4.0 Firestore Schema) */
+/* Multi-User Firebase Cloud Layer (v5.0 SaaS Isolated) */
 (function(){
   var BASE='https://www.gstatic.com/firebasejs/10.14.1/';
   var DEFAULT_CFG={
@@ -7018,12 +7078,18 @@ bootCloud();
   function sleep(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
   function makeCloud(sdk){
     var A=sdk.auth, F=sdk.fs, auth=A.getAuth(sdk.app), db=F.getFirestore(sdk.app), CH=250000;
-    function meta(){ return F.doc(db,'households','main'); }
-    function stateCol(){ return F.collection(db,'households','main','state'); }
-    function docsCol(){ return F.collection(db,'households','main','docs'); }
+    function getUid(){
+      if(!auth.currentUser) throw new Error('Pehle login karein');
+      return auth.currentUser.uid;
+    }
+    function meta(){ return F.doc(db,'users',getUid(),'app','meta'); }
+    function stateCol(){ return F.collection(db,'users',getUid(),'state'); }
+    function docsCol(){ return F.collection(db,'users',getUid(),'docs'); }
     function toEmail(u){ u=String(u||'').trim().toLowerCase(); return u.indexOf('@')>=0?u:u+'@gharhisab.app'; }
     return {
       login:function(u,p){ return A.signInWithEmailAndPassword(auth,toEmail(u),p); },
+      signup:function(u,p){ return A.createUserWithEmailAndPassword(auth,toEmail(u),p); },
+      resetPassword:function(u){ return A.sendPasswordResetEmail(auth,toEmail(u)); },
       logout:function(){ return A.signOut(auth); },
       changePassword:async function(oldPw,newPw){
         var u=auth.currentUser;
@@ -7047,6 +7113,7 @@ bootCloud();
         throw new Error('Cloud data abhi update ho raha hai, thodi der baad try karein');
       },
       push:function(json,baseRev){
+        var uid=getUid();
         var chunks=[];
         for(var i=0;i<json.length;i+=CH) chunks.push(json.slice(i,i+CH));
         if(!chunks.length) chunks.push('');
@@ -7054,25 +7121,25 @@ bootCloud();
           var m=await tx.get(meta()), cur=m.exists()?m.data():{rev:0,n:0};
           if(baseRev!==null&&cur.rev!==baseRev) return {conflict:true,rev:cur.rev};
           var rev=cur.rev+1;
-          chunks.forEach(function(d,i){ tx.set(F.doc(db,'households','main','state','p'+i),{i:i,r:rev,d:d}); });
-          for(var j=chunks.length;j<(cur.n||0);j++) tx.delete(F.doc(db,'households','main','state','p'+j));
-          tx.set(meta(),{rev:rev,n:chunks.length,by:auth.currentUser?auth.currentUser.uid:'',ts:Date.now()});
+          chunks.forEach(function(d,i){ tx.set(F.doc(db,'users',uid,'state','p'+i),{i:i,r:rev,d:d}); });
+          for(var j=chunks.length;j<(cur.n||0);j++) tx.delete(F.doc(db,'users',uid,'state','p'+j));
+          tx.set(meta(),{rev:rev,n:chunks.length,by:uid,ts:Date.now()});
           return {rev:rev};
         });
       },
       listen:function(cb){ return F.onSnapshot(meta(),function(s){ if(s.exists()) cb(s.data()); },function(){}); },
-      putDoc:function(rec){ return F.setDoc(F.doc(db,'households','main','docs',rec.id),{name:rec.name||'',mime:rec.mime||'image/jpeg',dataUrl:rec.dataUrl,ts:Date.now()}); },
+      putDoc:function(rec){ return F.setDoc(F.doc(db,'users',getUid(),'docs',rec.id),{name:rec.name||'',mime:rec.mime||'image/jpeg',dataUrl:rec.dataUrl,ts:Date.now()}); },
       getDoc:async function(id){
-        var s=await F.getDoc(F.doc(db,'households','main','docs',id));
+        var s=await F.getDoc(F.doc(db,'users',getUid(),'docs',id));
         if(!s.exists()) return null;
         var x=s.data();
         return {id:id,name:x.name||'',mime:x.mime||'image/jpeg',dataUrl:x.dataUrl};
       },
-      delDoc:function(id){ return F.deleteDoc(F.doc(db,'households','main','docs',id)); },
+      delDoc:function(id){ return F.deleteDoc(F.doc(db,'users',getUid(),'docs',id)); },
       clearDocs:async function(){
         var qs=await F.getDocs(docsCol()), ids=[];
         qs.forEach(function(d){ ids.push(d.id); });
-        await Promise.all(ids.map(function(id){ return F.deleteDoc(F.doc(db,'households','main','docs',id)); }));
+        await Promise.all(ids.map(function(id){ return F.deleteDoc(F.doc(db,'users',getUid(),'docs',id)); }));
       }
     };
   }
