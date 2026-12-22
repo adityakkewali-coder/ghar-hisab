@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#059669">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Ghar Hisab v5.1 · Strict Calc Safe</title>
+<title>Ghar Hisab v5.2 · Pro Receipt & Strict SaaS</title>
 <style>
 :root{
   --bg:#f1f5f9;--surface:#ffffff;--surface2:#f8fafc;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;
@@ -247,8 +247,41 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
 .empty-box{text-align:center;padding:28px 16px;color:var(--muted);}
 .svg-box{width:100%;overflow-x:auto;text-align:center;}
 .receipt-paper{
-  background:#fff;color:#0f172a;border:2px dashed #cbd5e1;border-radius:14px;padding:15px;
-  font-size:.88em;
+  background:#ffffff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;
+  overflow:hidden;font-size:.86em;box-shadow:0 4px 16px rgba(15,23,42,.08);
+}
+.rcpt-top{
+  background:linear-gradient(135deg,#059669,#047857);color:#fff;padding:13px 15px;
+  display:flex;justify-content:space-between;align-items:flex-start;gap:10px;
+}
+.rcpt-stamp{
+  display:inline-block;padding:3px 9px;border-radius:6px;font-weight:800;font-size:.76em;
+  letter-spacing:.5px;border:1.5px solid currentColor;
+}
+.rcpt-stamp.paid{background:#dcfce7;color:#15803d;border-color:#16a34a;}
+.rcpt-stamp.baki{background:#fee2e2;color:#b91c1c;border-color:#dc2626;}
+.rcpt-body{padding:13px 15px;}
+.rcpt-meta{
+  display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;background:#f8fafc;
+  border:1px solid #e2e8f0;border-radius:10px;padding:9px 11px;margin-bottom:11px;font-size:.88em;
+}
+.rcpt-tbl{width:100%;border-collapse:collapse;margin-bottom:10px;font-size:.93em;}
+.rcpt-tbl th{
+  text-align:left;font-size:.78em;text-transform:uppercase;letter-spacing:.4px;
+  color:#64748b;border-bottom:1.5px solid #cbd5e1;padding:5px 4px;
+}
+.rcpt-tbl td{padding:7px 4px;border-bottom:1px dashed #e2e8f0;vertical-align:top;}
+.rcpt-tbl th:last-child,.rcpt-tbl td:last-child{text-align:right;white-space:nowrap;}
+.rcpt-sum{
+  background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:9px 11px;
+}
+.rcpt-sum-row{display:flex;justify-content:space-between;align-items:center;padding:3px 0;}
+.rcpt-sum-total{
+  border-top:1.5px solid #cbd5e1;margin-top:5px;padding-top:6px;font-size:1.12em;font-weight:800;
+}
+.rcpt-ftr{
+  margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1;display:flex;
+  justify-content:space-between;align-items:center;font-size:.76em;color:#64748b;
 }
 .login-overlay{
   position:fixed;inset:0;z-index:350;background:var(--bg);display:none;
@@ -318,7 +351,7 @@ table.tbl th{background:var(--surface2);font-weight:800;color:var(--muted);}
 
 <header class="app-hdr">
   <div class="hdr-left">
-    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v5.1 Strict</span></div>
+    <div class="hdr-title">🏠 <span id="hdrOwner">Ghar Hisab</span> <span class="hdr-ver">v5.2 Pro</span></div>
     <div class="hdr-sub" id="hdrSub" onclick="openTab('settings')" style="cursor:pointer">☁️ Connecting...</div>
   </div>
   <div class="hdr-actions">
@@ -539,7 +572,7 @@ function normalizeLegacyData(parsed){
     r.rent = rent;
     r.deposit = deposit;
     r.openingDue = safeMoney(openingDue);
-  r.openingDueUpdatedYM = UI.month;
+    if(r.openingDueUpdatedYM && !/^\d{4}-\d{2}$/.test(String(r.openingDueUpdatedYM))) delete r.openingDueUpdatedYM;
     r.prevMeter = prevMeter;
     r.elecRate = elecRate;
     r.moveIn = moveIn;
@@ -1366,6 +1399,8 @@ function calcPrevCarryDue(room, ym){
   const trackStart = getAppTrackingStartYM();
   const moveYM = (room.moveIn && /^\d{4}-\d{2}/.test(String(room.moveIn))) ? String(room.moveIn).slice(0,7) : '';
   let startYM = (moveYM && moveYM > trackStart) ? moveYM : trackStart;
+  const carryFloorYM = (room.openingDueUpdatedYM && /^\d{4}-\d{2}$/.test(String(room.openingDueUpdatedYM))) ? String(room.openingDueUpdatedYM) : '';
+  if(carryFloorYM && carryFloorYM > startYM) startYM = carryFloorYM;
   if(ym <= startYM) return { total: 0, elec: 0 };
   // Cap lookback at 24 months for speed
   const floorYM = shiftYM(ym, -24);
@@ -3219,7 +3254,7 @@ function renderSettingsTab(){
     <div class="card">
       <div style="font-weight:800;margin-bottom:6px">🩺 Live Diagnostics</div>
       <div style="font-size:.82em;color:var(--muted);line-height:1.7">
-        • Version: <b>v4.6.7 · Full A-Z Audited (Rent + Bijli Carry + CSV + Merge + Strict Cloud)</b><br>
+        • Version: <b>v5.2 Pro · Pro Editable Receipt + Multi-User SaaS + Strict Calc</b><br>
         • Cloud Status: <b>${typeof getCloudStatusLabel === 'function' ? esc(getCloudStatusLabel()) : 'Offline'}</b><br>
         • Storage Key: <code>${STORAGE_KEY}</code> (${(lsBytes/1024).toFixed(1)} KB)<br>
         • Rooms: <b>${DB.rooms.length}</b> · Payments: <b>${DB.payments.length}</b> · Archive: <b>${DB.archive.length}</b><br>
@@ -3826,7 +3861,8 @@ function saveRoomModal(roomId){
   if(occEl) r.occupation = occEl.value.trim();
   if(addrEl) r.address = addrEl.value.trim();
   if(noteEl) r.tenantNote = noteEl.value.trim();
-  r.openingDue = openingDue;
+  r.openingDue = safeMoney(openingDue);
+  r.openingDueUpdatedYM = UI.month;
   r.building = building;
   r.floor = floor;
   r.members = members;
@@ -4177,20 +4213,26 @@ function deletePaymentEntry(payId, reopenRoomId=null){
   toast('🗑️ Payment delete ho gaya!');
 }
 
-/* ================== RECEIPT MODAL (MASKED PRIVACY) ================== */
+/* ================== RECEIPT MODAL (PRO BILL + EDIT OPTION) ================== */
 function buildReceiptText(r, s){
   const ph = isValidPhone(r.phone) ? (F('maskedPhoneReceipt') ? maskPhone(r.phone) : cleanPhone(r.phone)) : 'Not Given';
-  const upiLine = (F('upiInMsg') && DB.settings.upiId && s.totalDue > 0) ? `\nUPI ID: ${DB.settings.upiId}` : '';
-  return `🏠 *${DB.settings.ownerName || 'Ghar Hisab'} — Raseed (${monthName(UI.month)})*\n`+
-    `Room: ${r.roomNo} | Naam: ${r.name}\nPhone: ${ph}\n`+
-    `------------------\n`+
-    `Kiraya: ${fmt(s.rent)}\n`+
-    `Bijli (${s.units} unit × ₹${s.rate}): ${fmt(s.elecAmt)}\n`+
-    (s.extra+s.fine>0 ? `Extra/Fine: ${fmt(s.extra+s.fine)}\n` : '')+
-    (s.openingDue>0 ? `Pichla Baki: ${fmt(s.openingDue)}\n` : '')+
+  const rcptNo = 'GH-' + UI.month.replace('-','') + '-' + String(r.roomNo||'R').replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+  const upiLine = (F('upiInMsg') && DB.settings.upiId && s.totalDue > 0) ? `\n💳 UPI ID: ${DB.settings.upiId}` : '';
+  const noteLine = s.note ? `\n📝 Note: ${s.note}` : '';
+  return `🏠 *${DB.settings.ownerName || 'Ghar Hisab'} — RENT RECEIPT*\n`+
+    `Receipt No: ${rcptNo} | Month: ${monthName(UI.month)}\n`+
+    `Room: ${r.roomNo}${r.building ? ' ('+r.building+')' : ''} | Naam: ${r.name}\nPhone: ${ph}\n`+
+    `--------------------------------\n`+
+    `• Kiraya: ${fmt(s.rent)}\n`+
+    `• Bijli (${s.prev}→${s.curr} = ${s.units}u × ₹${s.rate}): ${fmt(s.elecAmt)}\n`+
+    (s.extra>0 ? `• Extra Charge: ${fmt(s.extra)}\n` : '')+
+    (s.fine>0 ? `• Late Fine: ${fmt(s.fine)}\n` : '')+
+    (s.openingDue>0 ? `• Pichla Baki: ${fmt(s.openingDue)}\n` : '')+
+    `--------------------------------\n`+
+    `Kul Bill: ${fmt(s.monthBill + s.openingDue)}\n`+
     `Jama (Paid): ${fmt(s.paidTotal)}\n`+
-    `*Kul Baki: ${fmt(s.totalDue)}*\n`+
-    `Status: ${s.totalDue<=0?'✅ PAID':'📌 BAKI'}${upiLine}\n`+
+    `*Kul Baki (Due): ${fmt(s.totalDue)}*\n`+
+    `Status: ${s.totalDue<=0?'✅ PAID':'📌 BAKI'}${upiLine}${noteLine}\n`+
     `Dhanyawad!`;
 }
 
@@ -4199,37 +4241,153 @@ function openReceiptModal(roomId){
   if(!r) return;
   const s = calcRoomSummary(r, UI.month);
   const ph = isValidPhone(r.phone) ? (F('maskedPhoneReceipt') ? maskPhone(r.phone) : cleanPhone(r.phone)) : 'N/A';
+  const rcptNo = 'GH-' + UI.month.replace('-','') + '-' + String(r.roomNo||'R').replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+  const grossBill = safeMoney(s.monthBill + s.openingDue);
+  const lastPay = s.pays.length ? s.pays[s.pays.length - 1] : null;
 
   const body = `
     <div class="receipt-paper">
-      <div style="text-align:center;border-bottom:1px solid #cbd5e1;padding-bottom:8px;margin-bottom:9px">
-        <div style="font-weight:800;font-size:1.1em">🏠 ${esc(DB.settings.ownerName||'Ghar Hisab')}</div>
-        <div style="font-size:.82em;color:#475569">Kiraya Raseed · ${monthName(UI.month)}</div>
+      <div class="rcpt-top">
+        <div>
+          <div style="font-weight:800;font-size:1.12em;letter-spacing:.2px">🏠 ${esc(DB.settings.ownerName||'Ghar Hisab')}</div>
+          <div style="font-size:.78em;opacity:.92;margin-top:2px">OFFICIAL RENT & BIJLI RECEIPT</div>
+        </div>
+        <div style="text-align:right">
+          <span class="rcpt-stamp ${s.totalDue<=0?'paid':'baki'}">${s.totalDue<=0?'✓ PAID':'BAKI DUE'}</span>
+          <div style="font-size:.73em;opacity:.9;margin-top:4px">#${esc(rcptNo)}</div>
+        </div>
       </div>
-      <div style="display:flex;justify-content:space-between;margin-bottom:4px"><span>Room & Naam:</span><b>${esc(r.roomNo)} · ${esc(r.name)}</b></div>
-      <div style="display:flex;justify-content:space-between;margin-bottom:8px"><span>Mobile:</span><b>${esc(ph)}</b></div>
-      <hr style="border:0;border-top:1px dashed #cbd5e1;margin:7px 0">
-      <div style="display:flex;justify-content:space-between"><span>Kiraya</span><span>${fmt(s.rent)}</span></div>
-      <div style="display:flex;justify-content:space-between"><span>Bijli (${s.prev}→${s.curr} = ${s.units}u)</span><span>${fmt(s.elecAmt)}</span></div>
-      ${s.extra+s.fine>0?`<div style="display:flex;justify-content:space-between"><span>Extra / Fine</span><span>${fmt(s.extra+s.fine)}</span></div>`:''}
-      ${s.openingDue>0?`<div style="display:flex;justify-content:space-between"><span>Pichla Baki</span><span>${fmt(s.openingDue)}</span></div>`:''}
-      <hr style="border:0;border-top:1px dashed #cbd5e1;margin:7px 0">
-      <div style="display:flex;justify-content:space-between;color:#16a34a"><b>Jama (Paid)</b><b>${fmt(s.paidTotal)}</b></div>
-      <div style="display:flex;justify-content:space-between;font-size:1.1em;margin-top:4px;color:${s.totalDue>0?'#dc2626':'#16a34a'}">
-        <b>Kul Baki</b><b>${fmt(s.totalDue)}</b>
+
+      <div class="rcpt-body">
+        <div class="rcpt-meta">
+          <div><span style="color:#64748b;font-size:.82em;display:block">Tenant / Kirayedar</span><b>${esc(r.name||'Khali')}</b></div>
+          <div style="text-align:right"><span style="color:#64748b;font-size:.82em;display:block">Room & Building</span><b>${esc(r.roomNo)}${r.building?' · '+esc(r.building):''}</b></div>
+          <div><span style="color:#64748b;font-size:.82em;display:block">Billing Month</span><b>${esc(monthName(UI.month))}</b></div>
+          <div style="text-align:right"><span style="color:#64748b;font-size:.82em;display:block">Mobile · Date</span><b>${esc(ph)} · ${esc(formatDateIN(lastPay ? lastPay.date : todayISO()))}</b></div>
+        </div>
+
+        <table class="rcpt-tbl">
+          <thead>
+            <tr><th>Vivaran (Particulars)</th><th>Details</th><th>Rakam</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>Mahine Ka Kiraya</b></td>
+              <td style="color:#64748b">${esc(monthName(UI.month))}</td>
+              <td><b>${fmt(s.rent)}</b></td>
+            </tr>
+            <tr>
+              <td><b>Bijli Bill</b></td>
+              <td style="color:#64748b">${s.prev} → ${s.curr} (${s.units}u × ₹${s.rate})</td>
+              <td><b>${fmt(s.elecAmt)}</b></td>
+            </tr>
+            ${s.extra>0 ? `<tr><td><b>Extra Charge</b></td><td style="color:#64748b">Paani / Safai / Other</td><td><b>${fmt(s.extra)}</b></td></tr>` : ''}
+            ${s.fine>0 ? `<tr><td><b>Late Fine</b></td><td style="color:#64748b">Delay Charge</td><td><b>${fmt(s.fine)}</b></td></tr>` : ''}
+            ${s.openingDue>0 ? `<tr><td><b style="color:#d97706">Pichla Baki</b></td><td style="color:#64748b">Previous Due</td><td><b style="color:#d97706">${fmt(s.openingDue)}</b></td></tr>` : ''}
+          </tbody>
+        </table>
+
+        <div class="rcpt-sum">
+          <div class="rcpt-sum-row"><span style="color:#475569">Kul Bill (Gross Total)</span><b>${fmt(grossBill)}</b></div>
+          <div class="rcpt-sum-row" style="color:#16a34a"><span>Jama (Paid${lastPay && lastPay.mode ? ' · ' + esc(lastPay.mode) : ''})</span><b>- ${fmt(s.paidTotal)}</b></div>
+          <div class="rcpt-sum-row rcpt-sum-total" style="color:${s.totalDue>0?'#dc2626':'#16a34a'}">
+            <span>${s.totalDue>0 ? 'Kul Baki (Balance Due)' : 'Balance Due (Clear)'}</span>
+            <span>${fmt(s.totalDue)}</span>
+          </div>
+        </div>
+
+        ${s.note ? `<div style="margin-top:8px;font-size:.82em;background:#fefce8;border:1px solid #fde047;color:#713f12;padding:6px 9px;border-radius:8px">📝 <b>Note:</b> ${esc(s.note)}</div>` : ''}
+        ${F('upiInMsg') && DB.settings.upiId && s.totalDue>0 ? `<div style="margin-top:8px;font-size:.82em;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:7px 9px;border-radius:8px;text-align:center">💳 UPI Payment ID: <b>${esc(DB.settings.upiId)}</b></div>` : ''}
+
+        <div class="rcpt-ftr">
+          <span>Generated by ${esc(DB.settings.ownerName||'Ghar Hisab')}</span>
+          <span>Authorized Receipt</span>
+        </div>
       </div>
-      ${F('upiInMsg') && DB.settings.upiId && s.totalDue>0 ? `<div style="margin-top:8px;font-size:.82em;background:#f1f5f9;padding:6px;border-radius:7px;text-align:center">UPI: <b>${esc(DB.settings.upiId)}</b></div>`:''}
     </div>
-    <div class="row2" style="margin-top:10px">
-      <button class="btn btn-ok" onclick="sendWhatsAppReceipt('${r.id}')">📲 WhatsApp Bhejein</button>
-      <button class="btn btn-soft" onclick="copyReceipt('${r.id}')">📋 Copy Text</button>
-      <button class="btn btn-soft" onclick="openExactPaidFix('${r.id}')">✏️ Galat Paid Fix</button>
-      <button class="btn btn-soft" onclick="openTenantGraphModal('${r.id}')">📊 Graph</button>
+
+    <div class="row2 no-print" style="margin-top:10px">
+      <button type="button" class="btn btn-ok" onclick="sendWhatsAppReceipt('${r.id}')">📲 WhatsApp Bhejein</button>
+      <button type="button" class="btn btn-accent" onclick="openReceiptEditModal('${r.id}')">✏️ Bill Edit Karein</button>
+      <button type="button" class="btn btn-soft" onclick="copyReceipt('${r.id}')">📋 Copy Text</button>
+      <button type="button" class="btn btn-soft" onclick="openExactPaidFix('${r.id}')">💰 Paid Fix Karein</button>
     </div>
-    ${F('voiceReminder') && s.totalDue > 0 ? `<button type="button" class="btn btn-primary btn-block btn-sm" style="margin-top:8px" onclick="sendVoiceReminder('${r.id}','firm','receipt')">🎙️ Voice Audio Reminder Bhejein</button>` : ''}
+    ${F('voiceReminder') && s.totalDue > 0 ? `<button type="button" class="btn btn-primary btn-block btn-sm no-print" style="margin-top:8px" onclick="sendVoiceReminder('${r.id}','firm','receipt')">🎙️ Voice Audio Reminder Bhejein</button>` : ''}
   `;
-  showModal(`🧾 Receipt — ${esc(r.roomNo)}`, body, `<button class="btn btn-soft" onclick="window.print()">🖨️ Print</button><button class="btn btn-primary" onclick="closeModal()">Band Karein</button>`);
+  showModal(`🧾 Pro Receipt — ${esc(r.roomNo)}`, body, `
+    <button type="button" class="btn btn-soft" onclick="window.print()">🖨️ Print / PDF</button>
+    <button type="button" class="btn btn-primary" onclick="closeModal()">Band Karein</button>
+  `);
   if(typeof preloadVoiceCache === 'function') preloadVoiceCache();
+}
+
+function openReceiptEditModal(roomId){
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r) return;
+  const s = calcRoomSummary(r, UI.month);
+  const body = `
+    <div style="font-size:.81em;color:var(--muted);margin-bottom:10px">
+      <b>${esc(r.roomNo)} • ${esc(r.name)}</b> (${esc(monthName(UI.month))}) ka bill seedha yahan se edit karein — save hote hi updated Pro Receipt khul jayegi:
+    </div>
+    <div class="row2">
+      <div class="fld"><label>Mahine Ka Kiraya (₹)</label><input id="reRent" type="number" inputmode="numeric" class="inp" value="${safeMoney(r.rent)}"></div>
+      <div class="fld"><label>Pichla Baki (₹)</label><input id="reOpen" type="number" inputmode="numeric" class="inp" value="${safeMoney(r.openingDue)}"></div>
+    </div>
+    <div class="row3">
+      <div class="fld"><label>Purani Meter</label><input id="rePrev" type="number" inputmode="numeric" class="inp" value="${num(s.prev)}"></div>
+      <div class="fld"><label>Nayi Meter</label><input id="reCurr" type="number" inputmode="numeric" class="inp" value="${num(s.curr)}"></div>
+      <div class="fld"><label>₹ / Unit</label><input id="reRate" type="number" inputmode="numeric" class="inp" value="${num(s.rate)}"></div>
+    </div>
+    <div class="row2">
+      <div class="fld"><label>Extra Charge (₹)</label><input id="reExtra" type="number" inputmode="numeric" class="inp" value="${safeMoney(s.extra)}"></div>
+      <div class="fld"><label>Late Fine (₹)</label><input id="reFine" type="number" inputmode="numeric" class="inp" value="${safeMoney(s.fine)}"></div>
+    </div>
+    <div class="fld">
+      <label>Receipt Note (Bill par likha aayega)</label>
+      <input id="reNote" class="inp" value="${esc(s.note||'')}" placeholder="Jaise: Paani charge shamil hai / 5 tarikh tak jama karein">
+    </div>
+  `;
+  showModal(`✏️ Receipt Bill Edit — ${esc(r.roomNo)}`, body, `
+    <button type="button" class="btn btn-soft" onclick="openReceiptModal('${r.id}')">← Back</button>
+    <button type="button" class="btn btn-primary" onclick="saveReceiptEditModal('${r.id}')">💾 Save & Receipt Dekhein</button>
+  `);
+}
+
+function saveReceiptEditModal(roomId){
+  if(!guardDoubleTap()) return;
+  const r = DB.rooms.find(x=>x.id===roomId);
+  if(!r) return;
+  const rent = safeMoney(document.getElementById('reRent').value);
+  const openingDue = safeMoney(document.getElementById('reOpen').value);
+  const prevMeter = Math.max(0, num(document.getElementById('rePrev').value));
+  const currMeter = Math.max(0, num(document.getElementById('reCurr').value));
+  const rate = Math.max(0, num(document.getElementById('reRate').value));
+  const extra = safeMoney(document.getElementById('reExtra').value);
+  const fine = safeMoney(document.getElementById('reFine').value);
+  const note = (document.getElementById('reNote').value || '').trim();
+
+  if(currMeter < prevMeter){
+    if(!confirm(`⚠️ Meter Reset Guard: Nayi reading (${currMeter}) purani (${prevMeter}) se kam hai. Continue karein?`)) return;
+  }
+
+  r.rent = rent;
+  r.openingDue = openingDue;
+  r.openingDueUpdatedYM = UI.month;
+  r.elecRate = rate;
+  r.updatedAt = Date.now();
+  const bk = billKey(r.id, UI.month);
+  if(!Object.keys(DB.bills).some(k=>k.startsWith(r.id+'_') && k < bk)) r.prevMeter = prevMeter;
+  const oldRec = DB.bills[bk];
+  DB.bills[bk] = {
+    prevMeter, currMeter, rate, extra, fine, note,
+    meterEntered: currMeter !== prevMeter || !!(oldRec && oldRec.meterEntered)
+  };
+
+  saveDB(true, {reason:`Receipt Bill Edit ${r.roomNo}`});
+  beep('save');
+  render();
+  openReceiptModal(r.id);
+  toast('✅ Receipt bill update ho gaya!');
 }
 
 function sendWhatsAppReceipt(roomId){
@@ -5227,6 +5385,7 @@ function importCsvData(mode){
 
     // Save current month bill details if meter/extra present
     const impYM = (x.rowMonth && /^\d{4}-\d{2}$/.test(x.rowMonth)) ? x.rowMonth : UI.month;
+    if(x.openingDue > 0) target.openingDueUpdatedYM = impYM;
     if(x.currMeter > x.prevMeter || x.extra > 0){
       const defRateCsv = DB.settings.elecRate != null ? num(DB.settings.elecRate) : 10;
       DB.bills[billKey(target.id, impYM)] = {
@@ -5247,7 +5406,7 @@ function importCsvData(mode){
           month:impYM,
           amount:safeMoney(x.paid),
           allocOpening:0,
-          allocMonth:x.paid,
+          allocMonth:safeMoney(x.paid),
           mode:'Cash',
           date:todayISO(),
           note:'CSV Import'
