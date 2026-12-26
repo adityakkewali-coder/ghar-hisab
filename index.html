@@ -2151,32 +2151,7 @@ function getAutoPrevMeter(room, ym){
   return num(room.prevMeter);
 }
 
-const FINE_CARRY_FROM = '2026-12'; // is mahine se auto late fine agle mahino mein bhi rahega
-function rentFor(room, ym){
-  const h = (room.rentHistory || []).find(e => ym < e.before);
-  return num(h ? h.rent : room.rent);
-}
-// Kiraya badalne par purane mahino ka purana kiraya yaad rakho
-function setRent(room, val, shown){
-  const old = rentFor(room, UI.month);
-  if(val === (shown != null ? shown : num(room.rent)) || val === old) return;
-  const h = (room.rentHistory || []).filter(e => e.before < UI.month);
-  if(old > 0) h.push({before: UI.month, rent: old});
-  room.rentHistory = h;
-  room.rent = val;
-}
-// Purani reading sudharne par agle record ki "purani reading" bhi update karo
-function linkNextMeter(roomId, ym, oldCurr, newCurr){
-  if(oldCurr === newCurr) return;
-  const key = Object.keys(DB.bills).filter(k => k.startsWith(roomId+'_') && k > billKey(roomId, ym) && DB.bills[k].prevMeter != null).sort()[0];
-  const n = key && DB.bills[key];
-  if(!n || num(n.prevMeter) !== oldCurr) return;
-  if(!n.meterEntered && num(n.currMeter) === oldCurr) n.currMeter = newCurr;
-  n.prevMeter = newCurr;
-  n.updatedAt = Date.now();
-}
-
-function getBillRecord(room, ym, creditBefore){
+function getBillRecord(room, ym){
   const rec = DB.bills[billKey(room.id, ym)] || {};
   const prev = rec.prevMeter != null ? num(rec.prevMeter) : getAutoPrevMeter(room, ym);
   const curr = rec.currMeter != null ? num(rec.currMeter) : prev;
@@ -2187,7 +2162,7 @@ function getBillRecord(room, ym, creditBefore){
   const extra = num(rec.extra);
   // Wire Feature #15 (lateFineAuto): if ON, no manual fine saved yet, and rent not paid on-time by dueDay, apply defaultFine
   let fine = rec.fine != null ? num(rec.fine) : 0;
-  if(rec.fine == null && F('lateFineAuto') && !room.vacant && num(DB.settings.defaultFine) > 0 && (ym === currentYM() || (ym >= FINE_CARRY_FROM && ym < currentYM()))){
+  if(rec.fine == null && F('lateFineAuto') && !room.vacant && num(DB.settings.defaultFine) > 0 && ym === currentYM()){
     const dueD = num(DB.settings.dueDay) || 5;
     const pays = getRoomMonthPayments(room.id, ym);
     const onTimeMonthPaid = pays.reduce((s,p)=>{
@@ -2200,13 +2175,11 @@ function getBillRecord(room, ym, creditBefore){
       return s;
     }, 0);
     const movedLate = room.moveIn && String(room.moveIn).slice(0,7) === ym && Number(String(room.moveIn).slice(8,10)) > dueD;
-    const overdue = ym < currentYM() || new Date().getDate() > dueD;
-    const credit = !overdue ? 0 : (creditBefore != null ? creditBefore : calcPrevCarryDue(room, ym).credit);
-    if(overdue && !movedLate && isRoomStarted(room, ym) && onTimeMonthPaid + credit < rentFor(room, ym)){
+    if(new Date().getDate() > dueD && !movedLate && onTimeMonthPaid < num(room.rent)){
       fine = num(DB.settings.defaultFine);
     }
   }
-  const rent = room.vacant ? 0 : rentFor(room, ym);
+  const rent = room.vacant ? 0 : num(room.rent);
   const monthBill = rent + elecAmt + extra + fine;
   return {prev, curr, units, rate, elecAmt, extra, fine, rent, monthBill, note:rec.note||''};
 }
@@ -2239,25 +2212,23 @@ function isRoomActiveInMonth(room, ym){
   return true;
 }
 
-function isRoomStarted(room, ym){
-  const m = String(room.moveIn || '').slice(0,7);
-  return !/^\d{4}-\d{2}$/.test(m) || ym >= m;
-}
-
 function calcPrevCarryDue(room, ym){
-  if(room.vacant) return { total: 0, elec: 0, credit: 0 };
+  if(room.vacant) return { total: 0, elec: 0 };
   const trackStart = getAppTrackingStartYM();
   const moveYM = (room.moveIn && /^\d{4}-\d{2}/.test(String(room.moveIn))) ? String(room.moveIn).slice(0,7) : '';
   let startYM = (moveYM && moveYM > trackStart) ? moveYM : trackStart;
   const carryFloorYM = (room.openingDueUpdatedYM && /^\d{4}-\d{2}$/.test(String(room.openingDueUpdatedYM))) ? String(room.openingDueUpdatedYM) : '';
   if(carryFloorYM && carryFloorYM > startYM) startYM = carryFloorYM;
-  if(ym <= startYM) return { total: 0, elec: 0, credit: 0 };
-  let carryTotal = 0, carryElec = 0, credit = 0;
+  if(ym <= startYM) return { total: 0, elec: 0 };
+  // Cap lookback at 24 months for speed
+  const floorYM = shiftYM(ym, -24);
+  if(startYM < floorYM) startYM = floorYM;
+  let carryTotal = 0, carryElec = 0;
   let cur = startYM;
   let guard = 0;
-  while(cur < ym && guard < 600){
+  while(cur < ym && guard < 25){
     if(isRoomActiveInMonth(room, cur)){
-      const b = getBillRecord(room, cur, credit);
+      const b = getBillRecord(room, cur);
       const ps = getRoomMonthPayments(room.id, cur);
       // First settle any carry-forward paid during this month (allocCarry)
       const carryPaidInCur = ps.reduce((s,p)=>s+safeMoney(p.allocCarry), 0);
@@ -2269,18 +2240,15 @@ function calcPrevCarryDue(room, ym){
         }
       }
       const pm = ps.reduce((s,p)=>s+(p.allocMonth!=null ? num(p.allocMonth) : num(p.amount)), 0);
-      let mDue = Math.max(0, safeMoney(b.monthBill) - safeMoney(pm));
-      credit += Math.max(0, safeMoney(pm) - safeMoney(b.monthBill)); // zyada diya = advance
-      const used = Math.min(credit, mDue);
-      credit -= used; mDue -= used;
+      const mDue = Math.max(0, safeMoney(b.monthBill) - safeMoney(pm));
       carryTotal += mDue;
-      const mElecPaid = mDue <= 0 ? safeMoney(b.elecAmt) : Math.min(safeMoney(b.elecAmt), Math.max(0, safeMoney(pm) + used - safeMoney(b.rent)));
+      const mElecPaid = mDue <= 0 ? safeMoney(b.elecAmt) : Math.min(safeMoney(b.elecAmt), Math.max(0, safeMoney(pm) - safeMoney(b.rent)));
       carryElec += Math.max(0, safeMoney(b.elecAmt) - mElecPaid);
     }
     cur = shiftYM(cur, 1);
     guard++;
   }
-  return { total: safeMoney(carryTotal), elec: safeMoney(carryElec), credit: safeMoney(credit) };
+  return { total: safeMoney(carryTotal), elec: safeMoney(carryElec) };
 }
 
 function calcRoomSummary(room, ym){
@@ -2294,7 +2262,7 @@ function calcRoomSummary(room, ym){
   const paidMonth = pays.reduce((s,p)=>s+(p.allocMonth!=null ? safeMoney(p.allocMonth) : safeMoney(p.amount)), 0);
   const paidOpening = pays.reduce((s,p)=>s+safeMoney(p.allocOpening), 0);
   const paidCarry = pays.reduce((s,p)=>s+safeMoney(p.allocCarry), 0);
-  const carryObj = activeInMonth ? calcPrevCarryDue(room, ym) : { total: 0, elec: 0, credit: 0 };
+  const carryObj = activeInMonth ? calcPrevCarryDue(room, ym) : { total: 0, elec: 0 };
   const prevCarryDue = carryObj.total;
   const prevElecCarryDue = carryObj.elec;
   const baseOpening = safeMoney(room.openingDue);
@@ -2304,15 +2272,12 @@ function calcRoomSummary(room, ym){
   const remainingCarry = Math.max(0, effectiveCarry - paidCarry);
   const remainingElecCarry = remainingCarry <= 0 ? 0 : Math.min(remainingCarry, Math.max(0, effectiveElecCarry - Math.max(0, paidCarry - (effectiveCarry - effectiveElecCarry))));
   const openingDue = activeInMonth ? safeMoney(baseOpening + remainingCarry) : 0;
-  const credit = carryObj.credit;
-  const creditUsed = Math.min(credit, Math.max(0, safeMoney(b.monthBill) - paidMonth));
-  const monthDue = Math.max(0, safeMoney(b.monthBill) - paidMonth - creditUsed);
-  const advanceLeft = activeInMonth ? Math.max(0, credit + paidMonth - safeMoney(b.monthBill)) : 0;
+  const monthDue = Math.max(0, safeMoney(b.monthBill) - paidMonth);
   const totalDue = (room.vacant || !activeInMonth) ? 0 : Math.max(0, openingDue + monthDue);
   const isPaid = !room.vacant && activeInMonth && totalDue <= 0 && (b.monthBill > 0 || paidTotal > 0);
   const status = room.vacant ? 'Khali' : (!activeInMonth ? 'NoRecord' : (totalDue <= 0 ? 'Paid' : 'Baki'));
   // Electricity-specific Paid vs Baki split (exact invariant: elecPaid + elecDue === elecAmt + effectiveElecCarry)
-  const curElecPaid = Math.min(safeMoney(b.elecAmt), Math.max(0, paidMonth + creditUsed - safeMoney(b.rent)));
+  const curElecPaid = Math.min(safeMoney(b.elecAmt), Math.max(0, paidMonth - safeMoney(b.rent)));
   const elecPaid = (room.vacant || !activeInMonth)
     ? (b.elecAmt > 0 ? Math.min(safeMoney(b.elecAmt), paidMonth) : 0)
     : (totalDue <= 0 ? (safeMoney(b.elecAmt) + effectiveElecCarry) : (curElecPaid + Math.max(0, effectiveElecCarry - remainingElecCarry)));
@@ -2323,7 +2288,7 @@ function calcRoomSummary(room, ym){
     ...b,
     activeInMonth, prevCarryDue: effectiveCarry, grossElecCarry: effectiveElecCarry, prevElecCarryDue: remainingElecCarry,
     pays, paidTotal, paidMonth, paidOpening, paidCarry,
-    openingDue, monthDue, advanceLeft, totalDue, status, isPaid,
+    openingDue, monthDue, totalDue, status, isPaid,
     elecPaid, elecDue
   };
 }
@@ -2427,7 +2392,6 @@ function saveElecBoardModal(){
   const mainUnits = Math.max(0, num(document.getElementById('ebMainUnits').value));
   const boardBill = Math.max(0, num(document.getElementById('ebBoardBill').value));
   const note = (document.getElementById('ebNote').value || '').trim();
-  const prevRec = DB.elecMeta[elecMetaKey(bKey, UI.month)];
   DB.elecMeta[elecMetaKey(bKey, UI.month)] = { mainUnits, boardBill, note, updatedAt: Date.now() };
   if(bKey === 'ALL'){
     const existingB = getAllBuildings().filter(bn => {
@@ -2436,8 +2400,7 @@ function saveElecBoardModal(){
     });
     if(existingB.length){
       if(!confirm(`⚠️ ${existingB.join(', ')} ka alag-alag board bill pehle se save hai. Kya unhe hata kar sirf Combined ALL bill rakhna hai?`)){
-        if(prevRec) DB.elecMeta[elecMetaKey('ALL', UI.month)] = prevRec;
-        else delete DB.elecMeta[elecMetaKey('ALL', UI.month)];
+        delete DB.elecMeta[elecMetaKey('ALL', UI.month)];
         return;
       }
       existingB.forEach(bn => { delete DB.elecMeta[elecMetaKey(bn, UI.month)]; });
@@ -2470,7 +2433,7 @@ function calcTrustScore(room){
     if(hasActivity){
       const mPaidForScore = pays.reduce((s,p)=>s + (p.allocMonth != null ? num(p.allocMonth) : num(p.amount)), 0);
       sumBill += b.monthBill;
-      sumPaid += Math.min(mPaidForScore + calcPrevCarryDue(room, ym).credit, b.monthBill);
+      sumPaid += Math.min(mPaidForScore, b.monthBill);
       if(paid > 0 && b.monthBill > 0){
         paidMonths++;
         if(payDay != null){
@@ -5979,7 +5942,6 @@ function saveRoomModal(roomId){
     }
   }
   const wasVacantOrNew = !roomId || r.vacant;
-  const before = isNewRoom ? null : getBillRecord(r, UI.month);
   const depRuleEl = document.getElementById('rmDepRule');
   const depRule = depRuleEl ? depRuleEl.value : (r.depositRule || 'security');
   r.roomNo = roomNo;
@@ -5987,8 +5949,7 @@ function saveRoomModal(roomId){
   r.name = name;
   r.vacant = !name;
   r.phone = phone;
-  if(wasVacantOrNew){ r.rent = rent; delete r.rentHistory; }
-  else setRent(r, rent);
+  r.rent = rent;
   r.depositRule = depRule;
   r.deposit = (wasVacantOrNew && depRule === 'first_month') ? 0 : deposit;
   const depDateEl = document.getElementById('rmDepDate');
@@ -6043,8 +6004,6 @@ function saveRoomModal(roomId){
       meterEntered: currMeter !== prevMeter || !!(existingBill && existingBill.meterEntered),
       updatedAt: Date.now()
     };
-    if((!existingBill || existingBill.fine == null) && fine === (before ? before.fine : 0)) delete DB.bills[bk].fine;
-    if(before) linkNextMeter(r.id, UI.month, before.curr, currMeter);
   }
 
   // Sync primary tenant in peopleList so Total People Details Page stays in sync
@@ -6367,7 +6326,7 @@ function applyExactPaidFix(roomId){
 
   if(amtInt > 0){
     const sNow = calcRoomSummary(r, UI.month);
-    const excess = Math.max(0, amtInt - safeMoney(sNow.monthDue));
+    const excess = Math.max(0, amtInt - safeMoney(sNow.monthBill));
     const allocOp = Math.min(safeMoney(sNow.openingDue), excess);
     const allocBase = Math.min(safeMoney(r.openingDue), allocOp);
     const allocCarry = Math.max(0, allocOp - allocBase);
@@ -6632,7 +6591,7 @@ function openReceiptEditModal(roomId){
     <div class="row3">
       <div class="fld"><label>Purani Meter</label><input id="rePrev" type="number" inputmode="numeric" class="inp" value="${num(s.prev)}"></div>
       <div class="fld"><label>Nayi Meter</label><input id="reCurr" type="number" inputmode="numeric" class="inp" value="${num(s.curr)}"></div>
-      <div class="fld"><label>₹ / Unit</label><input id="reRate" type="number" inputmode="decimal" step="any" class="inp" value="${num(s.rate)}"></div>
+      <div class="fld"><label>₹ / Unit</label><input id="reRate" type="number" inputmode="numeric" class="inp" value="${num(s.rate)}"></div>
     </div>
     <div class="row2">
       <div class="fld"><label>Extra Charge (₹)</label><input id="reExtra" type="number" inputmode="numeric" class="inp" value="${safeMoney(s.extra)}"></div>
@@ -6666,8 +6625,7 @@ function saveReceiptEditModal(roomId){
     if(!confirm(`⚠️ Meter Reset Guard: Nayi reading (${currMeter}) purani (${prevMeter}) se kam hai. Continue karein?`)) return;
   }
 
-  const before = getBillRecord(r, UI.month);
-  setRent(r, num(rent), before.rent);
+  r.rent = rent;
   r.openingDue = openingDue;
   r.elecRate = rate;
   r.updatedAt = Date.now();
@@ -6679,8 +6637,6 @@ function saveReceiptEditModal(roomId){
     meterEntered: currMeter !== prevMeter || !!(oldRec && oldRec.meterEntered),
     updatedAt: Date.now()
   };
-  if((!oldRec || oldRec.fine == null) && fine === before.fine) delete DB.bills[bk].fine;
-  linkNextMeter(r.id, UI.month, before.curr, currMeter);
 
   saveDB(true, {reason:`Receipt Bill Edit ${r.roomNo}`});
   beep('save');
@@ -7016,7 +6972,6 @@ function sendKycWhatsApp(roomId, filter){
 
 /* ================== MOVE-OUT (KHALI) & FINAL SETTLEMENT STATEMENT ================== */
 function openMoveOutModal(roomId){
-  if(UI.month < currentYM()){ toast('⚠️ Room khali karne ke liye pehle current mahina select karein'); return; }
   const r = DB.rooms.find(x=>x.id===roomId);
   if(!r) return;
   const s = calcRoomSummary(r, UI.month);
@@ -7025,14 +6980,13 @@ function openMoveOutModal(roomId){
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;margin-bottom:10px;font-size:.86em">
       <div style="display:flex;justify-content:space-between"><span>Kirayedar</span><b>${esc(r.roomNo)} · ${esc(r.name)}</b></div>
       <div style="display:flex;justify-content:space-between"><span>Jama Deposit / Advance</span><b class="c-ok">+ ${fmt(r.deposit)}</b></div>
-      ${s.advanceLeft > 0 ? `<div style="display:flex;justify-content:space-between"><span>Advance Kiraya (zyada diya)</span><b class="c-ok">+ ${fmt(s.advanceLeft)}</b></div>` : ''}
       <div style="display:flex;justify-content:space-between"><span>Kiraya + Bijli + Pichla Baki</span><b class="c-danger">− ${fmt(s.totalDue)}</b></div>
       <hr style="border:0;border-top:1px solid var(--border);margin:6px 0">
       <div id="moLiveBal" style="display:flex;justify-content:space-between;font-size:1.06em"></div>
     </div>
     <div class="row2">
       <div class="fld"><label>Move-Out Date</label><input id="moDate" type="date" class="inp" value="${todayISO()}"></div>
-      <div class="fld"><label>Cleaning / Repair Deduction (₹)</label><input id="moClean" type="number" inputmode="numeric" class="inp" value="0" oninput="updMoveOutLive(${safeMoney(r.deposit) + s.advanceLeft}, ${safeMoney(s.totalDue)})"></div>
+      <div class="fld"><label>Cleaning / Repair Deduction (₹)</label><input id="moClean" type="number" inputmode="numeric" class="inp" value="0" oninput="updMoveOutLive(${safeMoney(r.deposit)}, ${safeMoney(s.totalDue)})"></div>
     </div>
     <div class="fld"><label>Settlement Note (Optional)</label><input id="moNote" class="inp" placeholder="Jaise: Key handover & final hisab clear"></div>
   `;
@@ -7040,7 +6994,7 @@ function openMoveOutModal(roomId){
     <button type="button" class="btn btn-soft" onclick="closeModal()">Cancel</button>
     <button type="button" class="btn btn-warn" onclick="confirmMoveOut('${r.id}')">✅ Settle, Archive &amp; Receipt</button>
   `);
-  updMoveOutLive(safeMoney(r.deposit) + s.advanceLeft, safeMoney(s.totalDue));
+  updMoveOutLive(safeMoney(r.deposit), safeMoney(s.totalDue));
 }
 
 function updMoveOutLive(dep, due){
@@ -7055,7 +7009,6 @@ function updMoveOutLive(dep, due){
 
 function confirmMoveOut(roomId){
   if(!guardDoubleTap()) return;
-  if(UI.month < currentYM()){ toast('⚠️ Room khali karne ke liye pehle current mahina select karein'); return; }
   const r = DB.rooms.find(x=>x.id===roomId);
   if(!r) return;
   const s = calcRoomSummary(r, UI.month);
@@ -7065,7 +7018,7 @@ function confirmMoveOut(roomId){
   const moDate = (document.getElementById('moDate') && document.getElementById('moDate').value) || todayISO();
   const moNote = (document.getElementById('moNote') && document.getElementById('moNote').value.trim()) || '';
   const totalDeduct = safeMoney(s.totalDue) + cleanAmt;
-  const finalBalance = safeMoney(r.deposit) + s.advanceLeft - totalDeduct;
+  const finalBalance = safeMoney(r.deposit) - totalDeduct;
   let arcId = null;
 
   if(F('archiveHistory')){
@@ -7090,7 +7043,6 @@ function confirmMoveOut(roomId){
       cleaningCharge:cleanAmt,
       totalDeductions:totalDeduct,
       finalBalance:finalBalance,
-      advanceLeft:s.advanceLeft,
       note:moNote,
       docIds: oldKyc.map(d=>d.id)
     });
@@ -7112,7 +7064,6 @@ function confirmMoveOut(roomId){
   r.prevMeter = s.curr;
   r.peopleList = [];
   r.depositRule = 'security';
-  delete r.rentHistory;
   r.openingDueUpdatedYM = UI.month;
   delete DB.kycMeta[r.id];
   saveDB(true, {reason:`Move-Out ${r.roomNo}`});
@@ -7137,7 +7088,6 @@ function buildSettlementText(a){
     `Stay: ${formatDateIN(a.moveIn)} → ${formatDateIN(a.moveOutDate)}\n`+
     `--------------------------------\n`+
     `• Security Deposit Held: + ${fmt(dep)}\n`+
-    (safeMoney(a.advanceLeft) > 0 ? `• Advance Rent (extra paid): + ${fmt(a.advanceLeft)}\n` : '')+
     (a.finalDueBeforeClean != null ? `• Pending Rent/Bijli/Due: − ${fmt(a.finalDueBeforeClean)}\n` : '')+
     (safeMoney(a.cleaningCharge) > 0 ? `• Cleaning / Repair: − ${fmt(a.cleaningCharge)}\n` : '')+
     `• Total Deductions: − ${fmt(ded)}\n`+
@@ -7186,7 +7136,6 @@ function openSettlementReceiptModal(arcId){
               <td style="color:#64748b">${a.depositDate ? 'Jama: ' + esc(formatDateIN(a.depositDate)) : 'Advance held'}</td>
               <td><b style="color:#15803d">+ ${fmt(dep)}</b></td>
             </tr>
-            ${safeMoney(a.advanceLeft)>0 ? `<tr><td><b>Advance Rent</b></td><td style="color:#64748b">Zyada jama</td><td>+ ${fmt(a.advanceLeft)}</td></tr>` : ''}
             ${hasDetail ? `
               ${safeMoney(a.finalRent)>0 ? `<tr><td><b>Final Month Rent</b></td><td style="color:#64748b">${a.billingMonth ? esc(monthName(a.billingMonth)) : 'Last month'}</td><td>${fmt(a.finalRent)}</td></tr>` : ''}
               ${safeMoney(a.finalElec)>0 ? `<tr><td><b>Final Bijli Bill</b></td><td style="color:#64748b">${a.finalPrevMeter}→${a.finalCurrMeter} (${a.finalUnits}u × ₹${a.finalRate})</td><td>${fmt(a.finalElec)}</td></tr>` : ''}
@@ -7246,7 +7195,7 @@ function openElecModal(roomId){
   const r = DB.rooms.find(x=>x.id===roomId);
   if(!r) return;
   const b = getBillRecord(r, UI.month);
-  const effRent = r.vacant ? 0 : rentFor(r, UI.month);
+  const effRent = r.vacant ? 0 : num(r.rent);
   const body = `
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;margin-bottom:10px;font-size:.85em">
       <div style="font-weight:800">${esc(r.roomNo)} • ${esc(r.vacant ? 'Khali Room' : r.name)} (${monthName(UI.month)})</div>
@@ -7255,7 +7204,7 @@ function openElecModal(roomId){
     <div class="row3">
       <div class="fld"><label>Purani Reading</label><input id="elPrev" type="number" inputmode="numeric" class="inp" value="${b.prev}" oninput="calcElecLive(${effRent})"></div>
       <div class="fld"><label>Nayi Reading *</label><input id="elCurr" type="number" inputmode="numeric" class="inp" style="font-weight:800;border-color:var(--primary)" value="${b.curr}" oninput="calcElecLive(${effRent})"></div>
-      <div class="fld"><label>₹ / Unit</label><input id="elRate" type="number" inputmode="decimal" step="any" class="inp" value="${b.rate}" oninput="calcElecLive(${effRent})"></div>
+      <div class="fld"><label>₹ / Unit</label><input id="elRate" type="number" inputmode="numeric" class="inp" value="${b.rate}" oninput="calcElecLive(${effRent})"></div>
     </div>
     <div class="row2">
       <div class="fld"><label>Extra Charge (Paani/Safai) ₹</label><input id="elExtra" type="number" inputmode="numeric" class="inp" value="${b.extra}" oninput="calcElecLive(${effRent})"></div>
@@ -7305,11 +7254,7 @@ function saveElecModal(roomId){
   if(!Object.keys(DB.bills).some(k=>k.startsWith(r.id+'_') && k < billKey(r.id, UI.month))) r.prevMeter = prevMeter;
   r.elecRate = rate;
   const oldRec = DB.bills[billKey(r.id, UI.month)];
-  const before = getBillRecord(r, UI.month);
-  const nextRec = {prevMeter, currMeter, rate, extra, fine, note:(oldRec && oldRec.note)||'', meterEntered:true, updatedAt:Date.now()};
-  if((!oldRec || oldRec.fine == null) && fine === before.fine) delete nextRec.fine; // auto fine chalta rahe
-  DB.bills[billKey(r.id, UI.month)] = nextRec;
-  linkNextMeter(r.id, UI.month, before.curr, currMeter);
+  DB.bills[billKey(r.id, UI.month)] = {prevMeter, currMeter, rate, extra, fine, note:(oldRec && oldRec.note)||'', meterEntered:true, updatedAt:Date.now()};
   saveDB(true);
   beep();
   closeModal();
@@ -7370,7 +7315,6 @@ function saveBulkMeter(){
     const nextBill = {prevMeter:b.prev, currMeter:nv, rate:b.rate, extra:b.extra, note:b.note, meterEntered:true, updatedAt:Date.now()};
     if(keepFine !== undefined) nextBill.fine = keepFine;
     DB.bills[billKey(r.id, UI.month)] = nextBill;
-    linkNextMeter(r.id, UI.month, b.curr, nv);
     changedCnt++;
   });
   if(!changedCnt){ closeModal(); toast('ℹ️ Koi meter reading change nahi hui'); return; }
@@ -7917,7 +7861,7 @@ function importCsvData(mode){
     if(target && mode==='merge'){
       if(!x.vacant && x.name){ target.name = x.name; target.vacant = false; }
       if(x.phone) target.phone = x.phone;
-      if(x.rent > 0) setRent(target, x.rent);
+      if(x.rent > 0) target.rent = x.rent;
       if(x.openingDue > 0) target.openingDue = x.openingDue;
       if(x.deposit > 0) target.deposit = x.deposit;
       if(x.depositDate) target.depositDate = x.depositDate;
